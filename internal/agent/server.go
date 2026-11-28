@@ -19,6 +19,7 @@ import (
 	"image/jpeg"
 	"image/png"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -93,6 +94,7 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, o Options) error {
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	defer cancel() // stop streams and running commands before waiting for them
+	defer s.chans.FailAll(agentproto.ErrChannelClosed)
 	for {
 		h, body, err := agentproto.ReadFrame(br)
 		if err != nil {
@@ -101,7 +103,7 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, o Options) error {
 			}
 			return err
 		}
-		if h.Type != agentproto.TypeRequest {
+		if s.chans.Dispatch(h, body, s.send) || h.Type != agentproto.TypeRequest {
 			continue
 		}
 		select {
@@ -131,6 +133,8 @@ type server struct {
 
 	cpuMu   sync.Mutex
 	cpuPrev *cpuSample
+
+	chans agentproto.Channels
 }
 
 func mustJSON(v any) json.RawMessage {
@@ -225,6 +229,11 @@ func (s *server) handle(ctx context.Context, h agentproto.Header, body []byte) {
 				return
 			}
 			s.reply(h.ID, struct{}{}, nil)
+		}
+	case agentproto.MethodDial:
+		var p agentproto.DialParams
+		if decode(&p) {
+			s.dial(ctx, h.ID, p)
 		}
 	default:
 		s.fail(h.ID, agentproto.CodeUnknownMethod, "unknown method %q", h.Method)
@@ -420,4 +429,34 @@ func writeFileAtomic(path string, data []byte, mode uint32) error {
 		_ = os.Remove(tmp.Name())
 	}
 	return werr
+}
+
+// dial opens a TCP connection inside the desktop and joins it to a channel with the
+// request's ID. The reply goes out before any data, so the host has the channel first.
+func (s *server) dial(ctx context.Context, id uint64, p agentproto.DialParams) {
+	if p.Address == "" {
+		s.fail(id, agentproto.CodeBadRequest, "dial needs an address")
+		return
+	}
+	timeout := time.Duration(p.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 10 * time.Second
+	}
+	d := net.Dialer{Timeout: timeout}
+	conn, err := d.DialContext(ctx, "tcp", p.Address)
+	if err != nil {
+		s.fail(id, agentproto.CodeFailed, "dial %s: %v", p.Address, err)
+		return
+	}
+	ch := agentproto.NewChannel(id, s.send, func() { s.chans.Remove(id) })
+	s.chans.Add(ch)
+	s.reply(id, struct{}{}, nil)
+	go func() {
+		_, _ = io.Copy(ch, conn)
+		_ = ch.Close()
+	}()
+	go func() {
+		_, _ = io.Copy(conn, ch)
+		_ = conn.Close()
+	}()
 }

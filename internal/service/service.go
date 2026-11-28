@@ -5,8 +5,10 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/browser"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 )
@@ -47,3 +49,23 @@ func (l Local) PauseUnsupported() string { return l.Manager.PauseUnsupported }
 
 // Computer implements Fleet.
 func (l Local) Computer(name string) computer.Actions { return l.Manager.Computer(name) }
+
+// Browser drives Chromium inside desktops: tabs, isolated contexts with their own proxies,
+// snapshots with element refs, actions, extraction and fan-out runs.
+type Browser interface {
+	Tabs(ctx context.Context, desktop string) ([]browser.Tab, error)
+	Open(ctx context.Context, desktop string, req browser.OpenRequest) (browser.Tab, error)
+	CloseTab(ctx context.Context, desktop, tab string) error
+	Contexts(ctx context.Context, desktop string) ([]browser.Context, error)
+	NewContext(ctx context.Context, desktop string, req browser.ContextRequest) (browser.Context, error)
+	CloseContext(ctx context.Context, desktop, id string) error
+	Navigate(ctx context.Context, desktop, tab string, req browser.NavigateRequest) (browser.Tab, error)
+	Snapshot(ctx context.Context, desktop, tab string, req browser.SnapshotRequest) (browser.Snapshot, error)
+	Act(ctx context.Context, desktop, tab string, req browser.ActRequest) (browser.ActResult, error)
+	Extract(ctx context.Context, desktop, tab string, req browser.ExtractRequest) (browser.ExtractResult, error)
+	Eval(ctx context.Context, desktop, tab, expression string) (json.RawMessage, error)
+	Screenshot(ctx context.Context, desktop, tab string, req browser.ScreenshotRequest) ([]byte, error)
+	Run(ctx context.Context, req browser.RunRequest) (browser.RunResult, error)
+}
+
+var _ Browser = (*browser.Manager)(nil)

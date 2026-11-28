@@ -13,8 +13,9 @@ and **front ends** (CLI, MCP, Cua server, web console) that are clients of the d
  MCP over HTTP ── /mcp ───────────┤     │ fleet.Manager (limits, list) │   smolvm exec    │ adf-agent │
  adf CLI ─────────────────────────┤     │ agent pool (1 conn/desktop) ─┼──── -i stream ──►│  X11 grab │
  Cua SDK ── adf cua-server ───────┤     │ event bus → activity.jsonl   │                  │  exec     │
- browser ── console (/) ──────────┘     │ idle pauser, stats collector │                  │  /proc    │
-                                        └──────────────┬───────────────┘                  └───────────┘
+ browser ── console (/) ──────────┤     │ idle pauser, stats collector │                  │  /proc    │
+ Playwright ── /v1/.../cdp ───────┘     │ browser manager (CDP) ───────┼── dial tunnel ──►│  tunnels ─┼─► Chromium
+                                        └──────────────┬───────────────┘                  └───────────┘   :9222
                                                        │ smolvm CLI (create, branch, pause, ...)
                                                        ▼
                                                      smolvm  (WHP on Windows, HVF on macOS, KVM on Linux)
@@ -67,6 +68,39 @@ in adf) runs once per desktop and keeps one connection:
   every branch has it; older desktops get it on first contact. The next prebuilt image bakes it in
   (`internal/image/Dockerfile` now builds from the repository root).
 
+## The browser
+
+Agents that work on web pages do better with text than with pixels, and one desktop can run many
+tabs at once where it has only one mouse. So every desktop has Chromium, and the daemon drives it
+over the Chrome DevTools Protocol (`internal/cdp`, `internal/browser`).
+
+- **Reaching Chromium:** Chromium listens for DevTools on 127.0.0.1:9222 inside the guest only.
+  The agent protocol has a `dial` method that opens a tunnel, a `net.Conn` multiplexed over the
+  agent's existing stream with flow-control windows (`agentproto.Channel`). The daemon's CDP
+  WebSocket runs through it, so nothing is listening on the host or the network.
+- **Starting on demand:** the first browser call runs a start script (`browser/launch.go`) that
+  starts Chromium on the desktop's display with a persistent profile, flags that stop background
+  tabs from being throttled, and `--no-sandbox` (the microVM is the sandbox). Chromium is in
+  image version 5; on a desktop from an older image, the first call installs it (once, about a
+  minute).
+- **Tabs and contexts:** one CDP connection per desktop, with a flattened session per tab.
+  Contexts are `Target.createBrowserContext`, each with its own cookie jar and optionally its own
+  `proxyServer`. Proxy logins are answered through `Fetch.authRequired`, so `user:pass@` proxies
+  work without extensions.
+- **Snapshots** (`browser/js/snapshot.js`) turn the DOM into an outline of headings, text and
+  interactive elements, each element tagged with a ref (`[ref=e12]`) that stays valid until the
+  page navigates. Actions resolve the ref to the element's center and send real input events
+  (`Input.dispatchMouseEvent`, `Input.dispatchKeyEvent`), so pages see a person-like click; `fill`
+  sets the value and fires the input events frameworks listen for.
+- **Extraction** (`browser/js/extract.js`) returns text, Markdown, HTML, links, or records: one
+  per repeated item, with fields given as `NAME=SELECTOR[@attr]`.
+- **Fan-out** (`browser.Run`) spreads URLs over desktops with a concurrency limit per desktop.
+  Each page gets its own tab and, unless shared, its own context, so pages share no cookies; a
+  failed page is retried once, through the next proxy when rotating.
+- **Bring your own driver:** `/v1/desktops/{name}/cdp` proxies the raw DevTools protocol, so
+  Playwright (`connectOverCDP`), Puppeteer and Playwright MCP connect to the desktop's Chromium
+  through the daemon.
+
 ## Windows
 
 - smolvm runs on the Windows Hypervisor Platform. `adf doctor` checks it through
@@ -103,6 +137,13 @@ them back into errors that `errors.Is` and `errors.As` recognize.
 | `GET /v1/desktops/{name}/usage` | CPU and memory |
 | `POST /v1/events`, `GET /v1/events?cursor=N`, `GET /v1/events/stream` | activity: record, read, live (SSE) |
 | `GET /v1/agents` | guest agent connections |
+| `GET`, `POST /v1/desktops/{name}/browser/tabs` | list tabs, open one `{"url", "context", "new_context": {"proxy"}, "wait"}` |
+| `DELETE .../browser/tabs/{tab}`, `POST .../tabs/{tab}/navigate` | close a tab, load a URL |
+| `POST .../tabs/{tab}/snapshot`, `.../act`, `.../extract`, `.../eval` | describe, act on, extract from, run JavaScript in a tab |
+| `GET .../tabs/{tab}/screenshot?full_page=1` | a PNG of the page |
+| `GET`, `POST /v1/desktops/{name}/browser/contexts`, `DELETE .../contexts/{id}` | isolated contexts, optionally with a proxy |
+| `POST /v1/browser/run` | fan-out over many URLs and desktops |
+| `/v1/desktops/{name}/cdp` (WebSocket) | the raw DevTools protocol, for Playwright and Puppeteer |
 | `POST /v1/shutdown` | stop the daemon |
 | `/mcp` | the MCP tools over streamable HTTP |
 
@@ -116,28 +157,28 @@ name.
 Unit and end-to-end tests cover the daemon over real loopback HTTP (client, MCP over HTTP, the MCP
 server on the client, events, single-instance lock, shutdown), the real agent server against the
 real client over pipes (concurrency, exits, files, stats, streaming, dead connections), and the
-admission race. On a real Windows 11 PC: daemon autostart and detach, survival after the parent
+admission race. The browser layer is tested against a real headless Chromium (Edge on Windows):
+directly, through the agent tunnel, through an authenticating proxy, over the daemon's HTTP API
+and Go client, through the CDP proxy the way Playwright uses it, and as MCP tools. On a real
+Windows 11 PC: daemon autostart and detach, survival after the parent
 exits, one daemon after concurrent first commands, the console and token scoping, WHP detection,
 host stats, and `install.ps1` against a local release.
 
 Not yet run against real smolvm VMs: whether `smolvm machine exec -i` streams stdout while the
 agent runs (if it buffers, the handshake times out and adf falls back to exec, slower but correct),
-`--freeze-source` branching on Windows, and the X11 capture path inside the guest (its pixel
-conversion is unit tested; scrot is the fallback). Run the integration tests on a Windows PC with
-smolvm to confirm them.
+`--freeze-source` branching on Windows, the X11 capture path inside the guest (its pixel
+conversion is unit tested; scrot is the fallback), and Chromium inside the guest (start script,
+the Debian package, tunnel throughput over `smolvm machine exec -i`). Run the integration tests on
+a Windows PC with smolvm to confirm them.
 
 ## Next
 
-1. **CDP bridge and browser contexts.** The agent already has the stream it needs. Add a
-   `tcp_dial` method so the host can reach Chromium's DevTools port in the guest, then expose
-   contexts (isolated cookie jars), DOM snapshots with element refs, `extract` and fan-out
-   Playwright jobs.
-2. **Egress gateway and proxies per desktop.** On Linux and macOS, smolvm's mediated egress hands
+1. **Egress gateway and proxies per desktop.** On Linux and macOS, smolvm's mediated egress hands
    every guest TCP flow to a host decider, which can allow, deny or redirect it through a per-desktop
    upstream proxy. Windows has no mediated egress yet, so there the agent installs a transparent
    redirect in the guest and smolvm's `--allow-cidr` allowlist permits only the proxy, so the guest
    cannot go around it.
-3. **Recordings and trajectories**, from the event bus plus before-and-after frames.
-4. **Fork any desktop and profiles** (log in once, branch many).
-5. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
+2. **Recordings and trajectories**, from the event bus plus before-and-after frames.
+3. **Fork any desktop and profiles** (log in once, branch many).
+4. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
    per-call CLI processes on Windows.

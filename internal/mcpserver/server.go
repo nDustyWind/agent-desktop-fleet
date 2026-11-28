@@ -22,6 +22,8 @@ type Options struct {
 	Version  string            // reported to clients
 	Settle   time.Duration     // wait between an action and its follow-up screenshot
 	Activity activity.Recorder // receives one event per tool call that touches a desktop; nil disables
+	// Browser adds the browser_* tools; nil leaves them out.
+	Browser service.Browser
 }
 
 // DefaultSettle gives pages a moment to react before the follow-up screenshot.
@@ -42,19 +44,20 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 		Title:   "Agent desktop fleet",
 		Version: opts.Version,
 	}, &mcp.ServerOptions{
-		Instructions: instructions(),
+		Instructions: instructions(opts.Browser != nil),
 	})
 	t := &tools{fleet: f, opts: opts}
 	t.addLifecycle(server)
 	t.addActions(server)
 	t.addCommand(server)
+	t.addBrowser(server)
 	return server
 }
 
 // instructions tells any MCP client how to use the fleet well: size the work to the
 // computer, run desktops in parallel, let a human take over, and clean up afterwards.
-func instructions() string {
-	return fmt.Sprintf("Sandboxed Linux desktops (%dx%d, Firefox) for computer use. Each desktop is an isolated "+
+func instructions(withBrowser bool) string {
+	s := fmt.Sprintf("Sandboxed Linux desktops (%dx%d, Firefox) for computer use. Each desktop is an isolated "+
 		"microVM and create_desktop takes about a second. Then use the action tools with the same desktop name; "+
 		"coordinates are pixels from the top-left corner and each action returns a screenshot.\n"+
 		"Before creating several desktops, call fleet_status and stay within the room it reports. "+
@@ -65,6 +68,14 @@ func instructions() string {
 		"When the task is done, delete the desktops you created unless the user wants to keep them. "+
 		"Never delete desktops you did not create unless the user asks.",
 		image.Width, image.Height)
+	if withBrowser {
+		s += "\nFor web pages, prefer the browser_* tools over screenshots and clicks: browser_open loads a page in a Chromium tab " +
+			"and returns a text snapshot whose links, buttons and fields have refs to pass to browser_act; browser_extract pulls " +
+			"text, markdown, links or fields; tabs run in parallel, each optionally in its own isolated context with its own proxy; " +
+			"browser_run loads many URLs at once across desktops. The Chromium windows show on the desktop, so the user can watch " +
+			"and take over in the console."
+	}
+	return s
 }
 
 func ptr[T any](v T) *T { return &v }

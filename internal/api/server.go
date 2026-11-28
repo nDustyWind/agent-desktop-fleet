@@ -44,6 +44,8 @@ type ServerOptions struct {
 	Agents func() any
 	// Shutdown stops the daemon, for POST /v1/shutdown.
 	Shutdown func()
+	// Browser serves the browser routes and the DevTools proxy; nil leaves them out.
+	Browser BrowserBackend
 }
 
 // Server serves the v1 API.
@@ -88,7 +90,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/events/stream", s.eventStream)
 	mux.HandleFunc("GET /v1/agents", s.agents)
 	mux.HandleFunc("POST /v1/shutdown", s.shutdown)
-	return httpauth.RequireToken(s.opts.Token, mux)
+	s.browserRoutes(mux)
+	authed := httpauth.RequireToken(s.opts.Token, mux)
+	outer := http.NewServeMux()
+	outer.Handle("/", authed)
+	// The DevTools proxy checks the token itself: it also takes it from the URL.
+	outer.Handle("/v1/desktops/{name}/cdp", s.CDPHandler())
+	outer.Handle("/v1/desktops/{name}/cdp/{rest...}", s.CDPHandler())
+	return outer
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

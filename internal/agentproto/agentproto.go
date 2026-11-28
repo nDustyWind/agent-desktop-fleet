@@ -23,7 +23,7 @@ import (
 
 // AgentVersion is the version of adf-agent built from this source tree. The host installs
 // its embedded agent into a desktop whose agent reports another version.
-const AgentVersion = "0.1.0"
+const AgentVersion = "0.2.0"
 
 // Proto is the protocol revision. Both sides refuse a hello with another revision.
 const Proto = 1
@@ -75,6 +75,7 @@ type Header struct {
 	Params json.RawMessage `json:"p,omitempty"`
 	Result json.RawMessage `json:"r,omitempty"`
 	Error  *Error          `json:"e,omitempty"`
+	N      int64           `json:"n,omitempty"` // ack frames: bytes consumed
 }
 
 // Error is a failure reported by the agent.

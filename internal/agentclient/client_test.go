@@ -180,11 +180,13 @@ func TestStatsFromProc(t *testing.T) {
 	write("stat", "cpu  100 0 100 800 0 0 0 0 0 0\ncpu0 50 0 50 400 0 0 0 0 0 0\ncpu1 50 0 50 400 0 0 0 0 0 0\n")
 	c, stop := startAgent(t, agent.Options{Exec: fakeExec, Capture: &fakeScreen{}, ProcDir: dir})
 	defer stop()
-	go func() {
-		time.Sleep(100 * time.Millisecond)
-		// 2 CPUs, 100 more busy ticks out of 200: one core's worth.
-		write("stat", "cpu  150 0 150 900 0 0 0 0 0 0\ncpu0 75 0 75 450 0 0 0 0 0 0\ncpu1 75 0 75 450 0 0 0 0 0 0\n")
-	}()
+	// The first call records the starting sample. Changing the file only after it returns keeps
+	// the test independent of how fast the agent starts.
+	if _, err := c.Stats(ctx); err != nil {
+		t.Fatal(err)
+	}
+	// 2 CPUs, 100 more busy ticks out of 200: one core's worth.
+	write("stat", "cpu  150 0 150 900 0 0 0 0 0 0\ncpu0 75 0 75 450 0 0 0 0 0 0\ncpu1 75 0 75 450 0 0 0 0 0 0\n")
 	u, err := c.Stats(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -228,10 +230,22 @@ func TestStreamSendsOnlyChangedFrames(t *testing.T) {
 				}
 			})
 	}()
-	time.Sleep(300 * time.Millisecond) // about 9 captures of an unchanged screen
+	// Wait for captures rather than for time, so a busy machine cannot fail the test.
+	waitCaptures := func(n int32) {
+		t.Helper()
+		target := screen.calls.Load() + n
+		deadline := time.Now().Add(10 * time.Second)
+		for screen.calls.Load() < target {
+			if time.Now().After(deadline) {
+				t.Fatalf("only %d captures: the stream is not polling", screen.calls.Load())
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	waitCaptures(8) // an unchanged screen
 	first := frames.Load()
 	screen.set(200)
-	time.Sleep(300 * time.Millisecond)
+	waitCaptures(8) // the change, then the new screen unchanged
 	cancel()
 	if err := <-streamDone; !errors.Is(err, context.Canceled) {
 		t.Fatalf("stream ended with %v", err)
@@ -241,9 +255,6 @@ func TestStreamSendsOnlyChangedFrames(t *testing.T) {
 	}
 	if frames.Load() < 1 || frames.Load() > 2 {
 		t.Fatalf("%d frames in total, want the change to arrive once", frames.Load())
-	}
-	if screen.calls.Load() < 5 {
-		t.Fatalf("only %d captures: the stream is not polling", screen.calls.Load())
 	}
 }
 

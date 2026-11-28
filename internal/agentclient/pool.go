@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"sync"
 	"time"
 
@@ -244,4 +245,30 @@ func (p *Pool) Statuses() []Status {
 		out = append(out, s)
 	}
 	return out
+}
+
+// ErrNoAgent means a desktop's guest agent is not connected, so features that need it
+// (such as the browser tunnel) are unavailable there for now.
+var ErrNoAgent = errors.New("the desktop's guest agent is not connected")
+
+// Tunnel opens a TCP connection to address inside machine through its guest agent, waiting
+// for the agent to connect if needed.
+func (p *Pool) Tunnel(ctx context.Context, machine, address string) (net.Conn, error) {
+	c := p.Client(ctx, machine)
+	if c == nil {
+		p.mu.Lock()
+		var last error
+		if e := p.conns[machine]; e != nil {
+			last = e.lastErr
+		}
+		p.mu.Unlock()
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		if last != nil {
+			return nil, fmt.Errorf("%w in %s: %v", ErrNoAgent, machine, last)
+		}
+		return nil, fmt.Errorf("%w in %s", ErrNoAgent, machine)
+	}
+	return c.Dial(ctx, address)
 }

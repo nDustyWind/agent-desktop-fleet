@@ -1,4 +1,4 @@
-# The adf desktop image: Debian with Xvfb, openbox, tint2, xdotool, scrot, Firefox ESR, fonts
+# The adf desktop image: Debian with Xvfb, openbox, tint2, xdotool, scrot, Firefox ESR, Chromium, fonts
 # and adf-agent, provisioned by the same scripts adf uses when it builds the template locally.
 # Build from the repository root, since the agent is built from source:
 #   docker buildx build --platform linux/amd64 -f internal/image/Dockerfile .

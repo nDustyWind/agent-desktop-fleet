@@ -47,6 +47,9 @@ func mcpCommand(a *app) *cobra.Command {
 					go runIdlePauser(cmd.Context(), a.local, log.Path, idle)
 				}
 			}
+			if b := a.browser(); b != nil {
+				opts.Browser = b
+			}
 			server := mcpserver.New(a.fleet, opts)
 			if httpAddr == "" {
 				return server.Run(cmd.Context(), &mcp.StdioTransport{})

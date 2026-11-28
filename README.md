@@ -112,6 +112,10 @@ Without the skill, agents still get short guidance from the server's own MCP ins
 `start_desktop`, `pause_desktop`, `fleet_status`, `screenshot`, `click`, `move_mouse`, `drag`,
 `scroll`, `type_text`, `press_key`, `cursor_position` and `run_command`. Actions return a
 screenshot of the result by default, and an action on a paused or stopped desktop wakes it.
+With the daemon it also serves the browser tools: `browser_open`, `browser_tabs`,
+`browser_navigate`, `browser_snapshot`, `browser_act`, `browser_extract`, `browser_eval`,
+`browser_screenshot`, `browser_context`, `browser_close` and `browser_run` (see
+[the browser](#the-browser-parallel-tabs-scraping-and-testing)).
 
 Every `adf mcp` is a thin client of the adf daemon, which the first adf command starts in the
 background. The daemon also serves the same tools over streamable HTTP at
@@ -121,6 +125,49 @@ with a token you choose:
 ```sh
 ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7401   # endpoint: http://127.0.0.1:7401/mcp
 ```
+
+## The browser: parallel tabs, scraping and testing
+
+Every desktop also has Chromium, which adf drives over the DevTools protocol. Chromium runs on the
+desktop's screen, so the console shows every tab, but agents work with text: a snapshot of the
+page in which links, buttons and fields carry refs such as `[ref=e12]`, and actions that target
+those refs. That is faster and more exact than screenshots and clicks, and one desktop runs many
+tabs at once. Chromium starts the first time a browser command or tool needs it.
+
+```sh
+adf browser open qa https://example.com --snapshot     # prints the tab ID and the page outline
+adf browser act qa TAB click --ref e12 --snapshot      # also fill, type, press, select, check, scroll, back, wait
+adf browser extract qa TAB --format markdown           # or text, html, links, or fields:
+adf browser extract qa TAB --selector .product --field title=h2 --field url=a@href --field price=.price
+adf browser screenshot qa TAB --full-page -o page.png
+```
+
+**Contexts** are isolated profiles inside one Chromium, each with its own cookies, storage and,
+optionally, its own proxy (including `user:pass@` proxies; adf answers the proxy's login).
+`adf browser open qa URL --isolated --proxy http://user:pass@host:port` opens a tab in a fresh
+context that closes with it; `adf browser context qa --proxy ...` makes one to reuse. Tabs opened
+without a context share the desktop's default profile, so a login made there (by you, through the
+console) is available to later tabs.
+
+**Fan-out runs** load many URLs in parallel across desktops, each page in its own tab and, unless
+`--shared`, its own context, and return every result in order. Failed pages are retried once,
+through the next proxy when you rotate several:
+
+```sh
+adf browser run --desktop a,b --urls-file urls.txt --concurrency 8 \
+  --proxies-file proxies.txt --field title=h1 -o results.json
+```
+
+**Playwright and Puppeteer** can connect to a desktop's Chromium through the daemon.
+`adf browser cdp qa` prints the endpoint; it carries the daemon's token, so treat it as a secret:
+
+```js
+const browser = await chromium.connectOverCDP(endpoint)   // Playwright
+```
+
+or `npx @playwright/mcp --cdp-endpoint ENDPOINT` for Playwright MCP. The DevTools port listens on
+the desktop's loopback only; the daemon reaches it through the guest agent, so nothing is exposed
+on your computer or network.
 
 ## The daemon
 
@@ -266,7 +313,9 @@ go test -tags integration -timeout 20m ./tests/integration/ -v    # needs smolvm
 ```
 
 Without `scripts/build-agent.sh`, adf still works, but desktops use one runtime exec per action
-instead of the guest agent. The repository keeps LF line endings on every platform
+instead of the guest agent. The browser tests run against a local Chrome, Edge or Chromium (set
+`ADF_TEST_CHROME` to pick one) and are skipped when none is found. The repository keeps LF line
+endings on every platform
 (`.gitattributes`), because the embedded shell scripts run inside Linux guests.
 
 Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formula/adf.rb`. Push an
@@ -276,6 +325,7 @@ Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formul
 
 - `cmd/adf`, `internal/`: the `adf` CLI, daemon, API, MCP server, web console and Cua-compatible server
 - `cmd/adf-agent`, `internal/agent`, `internal/agentproto`, `internal/agentclient`: the guest agent and its protocol
+- `internal/browser`, `internal/cdp`: the Chromium driver (tabs, contexts, snapshots, extraction, fan-out) and its DevTools client
 - `install.ps1`, `install.sh`, `scripts/`, `Formula/`: installers, release build and Homebrew formula
 - `skills/`: the adf skill (`adf skill install` embeds it); `plugin/`, `.claude-plugin/`: the Claude Code plugin
 - `docs/superpowers/plans/`: implementation plans

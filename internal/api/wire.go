@@ -11,7 +11,10 @@ import (
 	"errors"
 	"net/http"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentclient"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/browser"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/cdp"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
@@ -101,6 +104,10 @@ const (
 	KindCanceled     = "canceled"
 	KindUnauthorized = "unauthorized"
 	KindInternal     = "internal"
+	KindNoTab        = "no_tab"
+	KindNoContext    = "no_context"
+	KindNoAgent      = "no_agent"
+	KindBrowser      = "browser"
 )
 
 // WireError is an error response.
@@ -128,9 +135,21 @@ func toWire(err error) (int, WireError) {
 	case errors.Is(err, fleet.ErrInvalidName):
 		w.Kind = KindInvalidName
 		return http.StatusBadRequest, w
-	case errors.Is(err, computer.ErrInvalid):
+	case errors.Is(err, computer.ErrInvalid), errors.Is(err, browser.ErrBadInput):
 		w.Kind = KindInvalidInput
 		return http.StatusBadRequest, w
+	case errors.Is(err, browser.ErrNoTab):
+		w.Kind = KindNoTab
+		return http.StatusNotFound, w
+	case errors.Is(err, browser.ErrNoContext):
+		w.Kind = KindNoContext
+		return http.StatusNotFound, w
+	case errors.Is(err, agentclient.ErrNoAgent):
+		w.Kind = KindNoAgent
+		return http.StatusServiceUnavailable, w
+	case errors.As(err, new(*cdp.Error)):
+		w.Kind = KindBrowser
+		return http.StatusBadGateway, w
 	case errors.Is(err, fleet.ErrNotFound):
 		w.Kind = KindNotFound
 		return http.StatusNotFound, w
@@ -184,7 +203,13 @@ func (e *RemoteError) Is(target error) bool {
 	case KindInvalidName:
 		return target == fleet.ErrInvalidName
 	case KindInvalidInput:
-		return target == computer.ErrInvalid
+		return target == computer.ErrInvalid || target == browser.ErrBadInput
+	case KindNoTab:
+		return target == browser.ErrNoTab
+	case KindNoContext:
+		return target == browser.ErrNoContext
+	case KindNoAgent:
+		return target == agentclient.ErrNoAgent
 	case KindNotFound:
 		return target == fleet.ErrNotFound
 	case KindExists:

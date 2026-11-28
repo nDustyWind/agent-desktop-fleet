@@ -189,6 +189,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(actionCommands(a)...)
 	root.AddCommand(daemonCommand(a))
 	root.AddCommand(mcpCommand(a))
+	root.AddCommand(browserCommand(a))
 	root.AddCommand(cuaServerCommand(a))
 	root.AddCommand(consoleCommand(a))
 	root.AddCommand(skillCommand())
@@ -202,4 +203,18 @@ func main() {
 		fmt.Fprintln(os.Stderr, "adf:", err)
 		os.Exit(1)
 	}
+}
+
+// browser returns the browser service: the daemon's, or one in this process when the
+// fleet runs here with guest agents. Nil means there is none.
+func (a *app) browser() service.Browser {
+	if a.client != nil {
+		return a.client
+	}
+	if a.local != nil {
+		if pool, ok := a.local.Agents.(*agentclient.Pool); ok && pool != nil {
+			return daemon.NewBrowser(a.local, pool, os.Stderr)
+		}
+	}
+	return nil
 }

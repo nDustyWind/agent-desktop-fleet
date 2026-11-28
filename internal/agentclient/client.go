@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"sync"
 	"time"
 
@@ -31,6 +32,7 @@ type Client struct {
 	pending map[uint64]chan response
 	streams map[uint64]func(agentproto.CaptureResult, []byte)
 	err     error // set once the connection is gone
+	chans   agentproto.Channels
 
 	done chan struct{}
 }
@@ -117,6 +119,7 @@ func (c *Client) shutdown(cause error) {
 	}
 	c.streams = map[uint64]func(agentproto.CaptureResult, []byte){}
 	close(c.done)
+	go c.chans.FailAll(fmt.Errorf("%w: %v", agentproto.ErrTransport, cause))
 }
 
 func (c *Client) readLoop(br *bufio.Reader) {
@@ -126,6 +129,9 @@ func (c *Client) readLoop(br *bufio.Reader) {
 			_ = c.rwc.Close()
 			c.shutdown(err)
 			return
+		}
+		if c.chans.Dispatch(h, body, c.send) {
+			continue
 		}
 		switch h.Type {
 		case agentproto.TypeResponse:
@@ -155,6 +161,12 @@ func (c *Client) readLoop(br *bufio.Reader) {
 // call sends one request and waits for its response. An error wrapping ErrNotSent means
 // nothing reached the agent; other transport errors mean the outcome is unknown.
 func (c *Client) call(ctx context.Context, method string, params any, body []byte) (agentproto.Header, []byte, error) {
+	return c.callWith(ctx, method, params, body, nil)
+}
+
+// callWith is call with a hook that runs, under the client lock, once the request ID is known
+// and before the request is sent.
+func (c *Client) callWith(ctx context.Context, method string, params any, body []byte, registered func(id uint64)) (agentproto.Header, []byte, error) {
 	p, err := json.Marshal(params)
 	if err != nil {
 		return agentproto.Header{}, nil, err
@@ -168,11 +180,12 @@ func (c *Client) call(ctx context.Context, method string, params any, body []byt
 	c.nextID++
 	id := c.nextID
 	c.pending[id] = ch
+	if registered != nil {
+		registered(id)
+	}
 	c.mu.Unlock()
 
-	c.wmu.Lock()
-	err = agentproto.WriteFrame(c.rwc, agentproto.Header{Type: agentproto.TypeRequest, ID: id, Method: method, Params: p}, body)
-	c.wmu.Unlock()
+	err = c.send(agentproto.Header{Type: agentproto.TypeRequest, ID: id, Method: method, Params: p}, body)
 	if err != nil {
 		c.mu.Lock()
 		delete(c.pending, id)
@@ -340,3 +353,34 @@ func (b *limitedBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+func (c *Client) send(h agentproto.Header, body []byte) error {
+	c.wmu.Lock()
+	defer c.wmu.Unlock()
+	return agentproto.WriteFrame(c.rwc, h, body)
+}
+
+// Dial opens a TCP connection to address as the desktop sees it (such as 127.0.0.1:9222
+// for a browser's DevTools port), tunnelled over the agent connection.
+func (c *Client) Dial(ctx context.Context, address string) (net.Conn, error) {
+	var ch *agentproto.Channel
+	p := agentproto.DialParams{Address: address}
+	if dl, ok := ctx.Deadline(); ok {
+		p.TimeoutMS = int(max(time.Until(dl).Milliseconds(), 1))
+	}
+	_, _, err := c.callWith(ctx, agentproto.MethodDial, p, nil, func(id uint64) {
+		ch = agentproto.NewChannel(id, c.send, func() { c.chans.Remove(id) })
+		c.chans.Add(ch)
+	})
+	if err != nil {
+		if ch != nil {
+			// The agent may still open it after a cancelled wait; closing tells it to drop it.
+			_ = ch.Close()
+		}
+		return nil, err
+	}
+	return ch, nil
+}
+
+// Tunnels returns the number of open tunnels.
+func (c *Client) Tunnels() int { return c.chans.Len() }

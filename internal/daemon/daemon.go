@@ -29,6 +29,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentclient"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/api"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/browser"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/console"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/events"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
@@ -112,6 +113,11 @@ func Run(ctx context.Context, cfg Config) error {
 	bus.Seed()
 	svc := service.NewLocal(m)
 	started := time.Now()
+	var br *browser.Manager
+	if cfg.Pool != nil { // the browser is reached through the guest agent
+		br = NewBrowser(m, cfg.Pool, cfg.Log)
+		defer br.Close()
+	}
 
 	info := func() api.Info {
 		return api.Info{
@@ -121,7 +127,7 @@ func Run(ctx context.Context, cfg Config) error {
 			StartedAt: started.UTC().Format(time.RFC3339), AgentEmbedded: agentbin.Available(),
 		}
 	}
-	apiSrv := api.NewServer(api.ServerOptions{
+	apiOpts := api.ServerOptions{
 		Fleet: svc, Token: token, Info: info, Recorder: bus, Touch: bus.Touch, Subscribe: bus.Subscribe,
 		ActivityPath: logPath, Stream: streamer(cfg.Pool), Shutdown: cancel,
 		Agents: func() any {
@@ -130,8 +136,16 @@ func Run(ctx context.Context, cfg Config) error {
 			}
 			return cfg.Pool.Statuses()
 		},
-	})
-	mcpSrv := mcpserver.New(svc, mcpserver.Options{Version: cfg.Version, Settle: mcpserver.DefaultSettle, Activity: bus})
+	}
+	if br != nil {
+		apiOpts.Browser = br
+	}
+	apiSrv := api.NewServer(apiOpts)
+	mcpOpts := mcpserver.Options{Version: cfg.Version, Settle: mcpserver.DefaultSettle, Activity: bus}
+	if br != nil {
+		mcpOpts.Browser = br
+	}
+	mcpSrv := mcpserver.New(svc, mcpOpts)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv },
 		&mcp.StreamableHTTPOptions{Stateless: true})
 	con := console.New(svc, console.Options{Token: consoleToken, ActivityPath: logPath, Recorder: bus,

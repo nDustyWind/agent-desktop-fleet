@@ -1,0 +1,58 @@
+package browser
+
+// DevToolsPort is where Chromium serves DevTools inside each desktop. It listens on the
+// desktop's loopback only; the host reaches it through the guest agent's tunnel.
+const DevToolsPort = 9222
+
+// exitNotInstalled is the start script's exit code when Chromium is missing.
+const exitNotInstalled = 3
+
+// startScript starts Chromium on the desktop's display with DevTools on 127.0.0.1:$1, if
+// it is not running yet, and waits until DevTools answers. It is run with sh -s.
+//
+// Flags: the VM is the sandbox (and Chromium's own sandbox needs a non-root user), so
+// --no-sandbox; windows that are covered or in the background keep rendering and running
+// timers at full speed, so tabs that run in parallel are not throttled.
+const startScript = `set -eu
+PORT="${1:-9222}"
+DIR=/root/.config/adf-chromium
+export DISPLAY=:1
+if [ -f "$DIR/DevToolsActivePort" ] && pgrep -f -- "--remote-debugging-port=$PORT" >/dev/null; then
+  echo running
+  exit 0
+fi
+BIN=$(command -v chromium || command -v chromium-browser || command -v google-chrome || true)
+if [ -z "$BIN" ]; then
+  echo "Chromium is not installed in this desktop" >&2
+  exit 3
+fi
+pkill -f -- "--remote-debugging-port=$PORT" 2>/dev/null || true
+mkdir -p "$DIR"
+rm -f "$DIR/DevToolsActivePort" "$DIR/SingletonLock" "$DIR/SingletonSocket" "$DIR/SingletonCookie"
+nohup "$BIN" --remote-debugging-port="$PORT" --remote-debugging-address=127.0.0.1 \
+  --user-data-dir="$DIR" --no-first-run --no-default-browser-check --no-sandbox \
+  --disable-dev-shm-usage --password-store=basic --use-mock-keychain \
+  --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
+  --disable-renderer-backgrounding --disable-features=Translate,MediaRouter,OptimizationHints \
+  --disable-component-update --disable-sync --metrics-recording-only --no-pings \
+  --window-position=0,0 --window-size=1280,800 about:blank >/tmp/chromium.log 2>&1 &
+i=0
+until [ -f "$DIR/DevToolsActivePort" ]; do
+  i=$((i + 1))
+  if [ "$i" -ge 300 ]; then
+    echo "Chromium did not start; its log:" >&2
+    tail -n 20 /tmp/chromium.log >&2
+    exit 1
+  fi
+  sleep 0.05
+done
+echo started`
+
+// installScript installs Chromium in a desktop whose template predates it.
+const installScript = `set -eu
+export DEBIAN_FRONTEND=noninteractive
+apt-get update -qq
+apt-get install -y -qq --no-install-recommends chromium >/dev/null
+apt-get clean
+rm -rf /var/lib/apt/lists/*
+echo installed`
