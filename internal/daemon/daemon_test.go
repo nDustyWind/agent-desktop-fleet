@@ -84,6 +84,41 @@ func startDaemon(t *testing.T, m *fleet.Manager, pool *agentclient.Pool) (*api.C
 	return c, dir, res
 }
 
+// startDaemonWith runs a daemon with cfg, filling in what every test daemon needs.
+func startDaemonWith(t *testing.T, cfg Config) *api.Client {
+	t.Helper()
+	dir := t.TempDir()
+	ready := make(chan State, 1)
+	res := &runResult{done: make(chan struct{})}
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-res.done:
+		case <-time.After(5 * time.Second):
+			t.Error("daemon did not stop")
+		}
+	})
+	cfg.Version, cfg.Addr, cfg.Dir = "test", "127.0.0.1:0", dir
+	cfg.Ready = func(s State) { ready <- s }
+	go func() {
+		defer close(res.done)
+		res.err = Run(ctx, cfg)
+	}()
+	select {
+	case <-ready:
+	case <-res.done:
+		t.Fatalf("daemon exited: %v", res.err)
+	case <-time.After(5 * time.Second):
+		t.Fatal("daemon did not start")
+	}
+	c, _, err := Find(context.Background(), dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
 // runResult is the outcome of Run; done is closed when it returns.
 type runResult struct {
 	done chan struct{}

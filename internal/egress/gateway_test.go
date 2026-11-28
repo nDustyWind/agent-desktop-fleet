@@ -356,3 +356,55 @@ func TestMissingStoreIsEmpty(t *testing.T) {
 		t.Fatalf("%v, %v", all, err)
 	}
 }
+
+func TestUnsavedRoutes(t *testing.T) {
+	g, fn, _ := newGateway(t)
+	p := startProxy(t, func(ctx context.Context, r proxy.Request) (net.Conn, error) {
+		return fn.DialContext(ctx, "tcp", "203.0.113.5:80")
+	})
+	saved := 0
+	g.Persist = func(map[string]Rules) error { saved++; return nil }
+	if _, err := g.Set("d", Rules{Routes: map[string][]string{"keep": nil}}); err != nil {
+		t.Fatal(err)
+	}
+	remove, err := g.AddRoute("d", "ctx-1", []string{"http://u:pw@" + p.addr})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(g.RouteNames("d"), ","); got != "ctx-1,keep" {
+		t.Fatalf("routes %q", got)
+	}
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "site.test:80", Route: "ctx-1"}))
+	if s := p.seen(); len(s) != 1 || s[0].User != "u" {
+		t.Fatalf("proxy saw %+v", s)
+	}
+	if saved != 1 {
+		t.Fatalf("an unsaved route was saved (%d saves)", saved)
+	}
+	remove()
+	remove()
+	wantDenied(t, g, "d", proxy.Request{Target: "site.test:80", Route: "ctx-1"}, "no route")
+	if got := strings.Join(g.RouteNames("d"), ","); got != "keep" {
+		t.Fatalf("routes after remove %q", got)
+	}
+}
+
+func TestKeepSecrets(t *testing.T) {
+	old, _ := Rules{Proxies: []string{"http://u:secret@h:1"}, Routes: map[string][]string{"r": {"socks5://v:pw2@s:1080"}}}.Normalize()
+	shown := old.Redacted()
+	shown.Strict = true
+	back, err := shown.KeepSecrets(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if back.Proxies[0] != "http://u:secret@h:1" || back.Routes["r"][0] != "socks5://v:pw2@s:1080" || !back.Strict {
+		t.Fatalf("restored: %+v", back)
+	}
+	if _, err := (Rules{Proxies: []string{"http://other:****@h:1"}}).KeepSecrets(old); !errors.Is(err, ErrBadRules) {
+		t.Fatalf("unknown hidden password: %v", err)
+	}
+	fresh, err := (Rules{Proxies: []string{"http://u:new@h:1"}}).KeepSecrets(old)
+	if err != nil || fresh.Proxies[0] != "http://u:new@h:1" {
+		t.Fatalf("a new password was replaced: %+v, %v", fresh, err)
+	}
+}

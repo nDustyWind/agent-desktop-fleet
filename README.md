@@ -169,6 +169,37 @@ or `npx @playwright/mcp --cdp-endpoint ENDPOINT` for Playwright MCP. The DevTool
 the desktop's loopback only; the daemon reaches it through the guest agent, so nothing is exposed
 on your computer or network.
 
+## Egress: proxies, rotation and allow lists per desktop
+
+Each desktop can have egress rules: upstream proxies (HTTP, HTTPS or SOCKS5, with logins), rotated
+sticky (one proxy per desktop until it fails) or round-robin (the next proxy per connection) with
+failover, allow and deny lists of hosts, IPs and CIDR ranges, and strict mode.
+
+```sh
+adf create a --proxy http://user:pass@proxy.example:8080 --strict
+adf egress set b --proxies-file proxies.txt --rotate round-robin --allow example.com
+adf egress set c --route eu=socks5://user:pass@eu.example:1080   # a second, named way out
+adf egress show a          # rules (passwords hidden), counters, proxies that failed lately
+adf egress flows a         # recent connections: where, through which proxy, bytes, refusals
+adf egress strict a off
+adf egress clear a
+```
+
+adf runs a small local proxy inside the desktop (HTTP and SOCKS5 on `127.0.0.1:3128`). The
+desktop's Chromium and the commands adf runs use it, and other apps can (`http_proxy` and the
+rest are set for `adf exec`). Every connection is decided and dialed on your computer, so proxy
+passwords never enter the desktop. **Strict** mode closes every other way out: the desktop's own
+network is limited to its loopback, so apps that ignore the proxy get no network at all. Turning it
+on restarts a running desktop once if it was started without an allow list. Direct connections
+never reach your computer's loopback or link-local (cloud metadata) addresses, and
+`--block-private` keeps them off private networks too.
+
+Browser contexts with their own proxy (`--isolated --proxy ...`) go through the same gateway: adf
+adds a named route for the context and points it at its own local port, so the proxy login stays
+on the host there too. Rules are kept in adf's data folder and come back when the daemon restarts.
+Agents get the same controls as the `egress_set`, `egress_status`, `egress_clear` and
+`egress_flows` MCP tools.
+
 ## The daemon
 
 ```sh
@@ -326,6 +357,7 @@ Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formul
 - `cmd/adf`, `internal/`: the `adf` CLI, daemon, API, MCP server, web console and Cua-compatible server
 - `cmd/adf-agent`, `internal/agent`, `internal/agentproto`, `internal/agentclient`: the guest agent and its protocol
 - `internal/browser`, `internal/cdp`: the Chromium driver (tabs, contexts, snapshots, extraction, fan-out) and its DevTools client
+- `internal/egress`: the egress gateway (rules, rotation, failover, upstream proxies, flows) and, in `egress/proxy`, the local proxy the agent runs
 - `install.ps1`, `install.sh`, `scripts/`, `Formula/`: installers, release build and Homebrew formula
 - `skills/`: the adf skill (`adf skill install` embeds it); `plugin/`, `.claude-plugin/`: the Claude Code plugin
 - `docs/superpowers/plans/`: implementation plans

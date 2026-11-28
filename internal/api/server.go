@@ -46,6 +46,8 @@ type ServerOptions struct {
 	Shutdown func()
 	// Browser serves the browser routes and the DevTools proxy; nil leaves them out.
 	Browser BrowserBackend
+	// Egress serves the egress routes; nil leaves them out.
+	Egress service.Egress
 }
 
 // Server serves the v1 API.
@@ -91,6 +93,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/agents", s.agents)
 	mux.HandleFunc("POST /v1/shutdown", s.shutdown)
 	s.browserRoutes(mux)
+	s.egressRoutes(mux)
 	authed := httpauth.RequireToken(s.opts.Token, mux)
 	outer := http.NewServeMux()
 	outer.Handle("/", authed)

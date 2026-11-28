@@ -42,6 +42,7 @@ func daemonCommand(a *app) *cobra.Command {
 			if pool, ok := m.Agents.(*agentclient.Pool); ok {
 				cfg.Pool = pool
 			}
+			cfg.Egress = a.eg
 			if exe, err := os.Executable(); err == nil {
 				cfg.AdfPath = exe
 			}

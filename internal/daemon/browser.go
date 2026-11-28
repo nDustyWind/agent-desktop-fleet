@@ -12,9 +12,11 @@ import (
 )
 
 // NewBrowser returns a browser manager whose DevTools connections go through each
-// desktop's guest agent, and which starts Chromium with the desktop's exec.
-func NewBrowser(m *fleet.Manager, pool *agentclient.Pool, log io.Writer) *browser.Manager {
-	return browser.New(browser.Options{
+// desktop's guest agent, and which starts Chromium with the desktop's exec. With eg set,
+// Chromium in a desktop with egress rules uses its local proxy, and contexts with proxies
+// of their own route through the host.
+func NewBrowser(m *fleet.Manager, pool *agentclient.Pool, eg *Egress, log io.Writer) *browser.Manager {
+	o := browser.Options{
 		Dial: func(ctx context.Context, desktop, address string) (net.Conn, error) {
 			return pool.Tunnel(ctx, fleet.DesktopPrefix+desktop, address)
 		},
@@ -26,5 +28,14 @@ func NewBrowser(m *fleet.Manager, pool *agentclient.Pool, log io.Writer) *browse
 				fmt.Fprintf(log, format+"\n", args...)
 			}
 		},
-	})
+	}
+	if eg != nil {
+		o.Flags = eg.BrowserFlags
+		o.ContextProxy = eg.ContextProxy
+	}
+	b := browser.New(o)
+	if eg != nil {
+		eg.UseBrowser(b)
+	}
+	return b
 }

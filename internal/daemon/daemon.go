@@ -45,6 +45,8 @@ const DefaultAddr = "127.0.0.1:7400"
 type Config struct {
 	Manager *fleet.Manager
 	Pool    *agentclient.Pool // nil runs without guest agents
+	// Egress routes desktops' connections through the host; nil leaves it out.
+	Egress  *Egress
 	Version string
 	// Addr is the listen address. If it is taken by another program the daemon listens on a
 	// free loopback port instead and publishes that.
@@ -115,7 +117,7 @@ func Run(ctx context.Context, cfg Config) error {
 	started := time.Now()
 	var br *browser.Manager
 	if cfg.Pool != nil { // the browser is reached through the guest agent
-		br = NewBrowser(m, cfg.Pool, cfg.Log)
+		br = NewBrowser(m, cfg.Pool, cfg.Egress, cfg.Log)
 		defer br.Close()
 	}
 
@@ -140,10 +142,16 @@ func Run(ctx context.Context, cfg Config) error {
 	if br != nil {
 		apiOpts.Browser = br
 	}
+	if cfg.Egress != nil {
+		apiOpts.Egress = cfg.Egress
+	}
 	apiSrv := api.NewServer(apiOpts)
 	mcpOpts := mcpserver.Options{Version: cfg.Version, Settle: mcpserver.DefaultSettle, Activity: bus}
 	if br != nil {
 		mcpOpts.Browser = br
+	}
+	if cfg.Egress != nil {
+		mcpOpts.Egress = cfg.Egress
 	}
 	mcpSrv := mcpserver.New(svc, mcpOpts)
 	mcpHandler := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return mcpSrv },

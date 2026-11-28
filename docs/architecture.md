@@ -112,6 +112,41 @@ over the Chrome DevTools Protocol (`internal/cdp`, `internal/browser`).
   Playwright (`connectOverCDP`), Puppeteer and Playwright MCP connect to the desktop's Chromium
   through the daemon.
 
+## Egress
+
+Each desktop's outbound connections can go through the host, where its rules decide them
+(`internal/egress`). The design works the same on every OS and needs nothing from the runtime but
+a loopback-only switch for strict mode.
+
+- **In the guest:** the agent runs a local proxy (`internal/egress/proxy`: SOCKS5 and HTTP
+  `CONNECT` and absolute-URL forwarding, on `127.0.0.1:3128`). It decides nothing and holds no
+  secrets: each connection becomes an `open` request from the agent to the host over the agent's
+  existing stream (`agentproto.MethodOpen`, with guest-side channel IDs, `GuestIDBit`), and the
+  bytes flow over a channel with half-close (`TypeEOF`). The proxy code avoids `net/http` and
+  `crypto/tls`, so the agent stays at 1.5 MB gzipped.
+- **On the host:** `egress.Gateway` applies the desktop's `Rules`: allow and deny lists (names
+  with their subdomains, IPs, CIDR ranges), then a route (the default proxies, or a named one),
+  then rotation (`sticky`, hashed per desktop and route, or `round-robin`) with failover: an
+  upstream that cannot be reached is skipped for 30 s. Direct dials resolve on the host and never
+  reach loopback, link-local or unspecified addresses; `BlockPrivate` adds the private ranges.
+  Upstreams are HTTP, HTTPS or SOCKS5, with logins. Every connection is a `Flow` in a ring per
+  desktop, with counters.
+- **Who uses it:** the agent adds `http_proxy`, `https_proxy`, `all_proxy` and `no_proxy` to
+  every exec while egress is on; Chromium is relaunched with `--proxy-server` and WebRTC limited
+  to proxied UDP (`disable_non_proxied_udp`). A browser context with its own proxy gets a named
+  route and a port of its own on the local proxy (`EgressParams.Routes`), so neither the browser
+  nor the guest sees the proxy's login.
+- **Strict mode** sets the machine's allow list to its loopback only (`--outbound-localhost-only`),
+  so the local proxy, which reaches the host through the agent, is the only way out. Published
+  ports keep working. smolvm can change an allow list live only on a machine started with one, so
+  the first time, a running desktop is stopped, given an allow-all list, started, and then
+  narrowed: one restart. Verified on smolvm 1.35.4 on Windows. Templates carry no allow list,
+  since branching from one fails there.
+- **Persistence:** rules are saved in `egress.json` in adf's data folder (mode 0600) and loaded
+  when the daemon starts; a change that cannot be saved is rolled back. Rules are dropped with
+  their desktop. Clients see them with passwords as `****`, and rules sent back that way keep the
+  saved passwords (`Rules.KeepSecrets`).
+
 ## Windows
 
 - smolvm runs on the Windows Hypervisor Platform. `adf doctor` checks it through
@@ -154,11 +189,13 @@ them back into errors that `errors.Is` and `errors.As` recognize.
 | `GET .../tabs/{tab}/screenshot?full_page=1` | a PNG of the page |
 | `GET`, `POST /v1/desktops/{name}/browser/contexts`, `DELETE .../contexts/{id}` | isolated contexts, optionally with a proxy |
 | `POST /v1/browser/run` | fan-out over many URLs and desktops |
+| `GET`, `PUT`, `DELETE /v1/desktops/{name}/egress` | egress status, replace the rules (`egress.Rules`), remove them |
+| `GET /v1/desktops/{name}/egress/flows?n=N` | recent connections, newest first |
 | `/v1/desktops/{name}/cdp` (WebSocket) | the raw DevTools protocol, for Playwright and Puppeteer |
 | `POST /v1/shutdown` | stop the daemon |
 | `/mcp` | the MCP tools over streamable HTTP |
 
-Long calls (`ensure`, `warm`, create, start) stream `{"progress": "..."}` lines when the request
+Long calls (`ensure`, `warm`, create, start, egress changes) stream `{"progress": "..."}` lines when the request
 sends `Accept: application/x-ndjson`, then one `{"result": ...}` or `{"error": ...}` line. API
 clients that send `X-Adf-Source: NAME` have their actions recorded in the activity feed under that
 name.
@@ -170,7 +207,11 @@ server on the client, events, single-instance lock, shutdown), the real agent se
 real client over pipes (concurrency, exits, files, stats, streaming, dead connections), and the
 admission race. The browser layer is tested against a real headless Chromium (Edge on Windows):
 directly, through the agent tunnel, through an authenticating proxy, over the daemon's HTTP API
-and Go client, through the CDP proxy the way Playwright uses it, and as MCP tools. On a real
+and Go client, through the CDP proxy the way Playwright uses it, and as MCP tools. Egress is tested end to end through the daemon with real agents over pipes: an
+app's connection through the local proxy, an authenticating upstream, allow-list refusals, flows,
+strict mode's one restart (against a fake runtime), hidden passwords kept, and clean-up on delete;
+the gateway, upstream dialers and proxy server against real loopback servers; and a browser
+context's proxy login kept on the host, against real Edge. On a real
 Windows 11 PC: daemon autostart and detach, survival after the parent
 exits, one daemon after concurrent first commands, the console and token scoping, WHP detection,
 host stats, and `install.ps1` against a local release.
@@ -178,7 +219,8 @@ host stats, and `install.ps1` against a local release.
 Measured on a Windows 11 laptop with smolvm 1.35.4 (`TestRealAgentOverSmolvmExec`, alpine guest): agent
 install by `machine cp` in about 0.25 s, hello in 140 ms, a ping round trip in 0.2 ms, an exec
 through the agent in 2 ms (a `smolvm machine exec` takes about 3 s there), and a tunnel at about
-160 MiB/s. smolvm 1.37.0 to 1.37.7 cannot stop or restart machines on Windows (os error 1920,
+160 MiB/s. With egress on, busybox `wget` in the guest loads a page from the host through the
+agent's local proxy in 3 ms, and a refused destination fails. smolvm 1.37.0 to 1.37.7 cannot stop or restart machines on Windows (os error 1920,
 smolvm issue #2473): adf works around it, `adf doctor` warns, and `install.ps1` installs 1.35.4.
 `--freeze-source` branching with published ports works there; with an egress allow list set on
 the template it does not (a DAX checkpoint error), so templates carry no allow list.
@@ -190,12 +232,7 @@ tests on a PC with 16 GB to confirm them.
 
 ## Next
 
-1. **Egress gateway and proxies per desktop.** On Linux and macOS, smolvm's mediated egress hands
-   every guest TCP flow to a host decider, which can allow, deny or redirect it through a per-desktop
-   upstream proxy. Windows has no mediated egress yet, so there the agent installs a transparent
-   redirect in the guest and smolvm's `--allow-cidr` allowlist permits only the proxy, so the guest
-   cannot go around it.
-2. **Recordings and trajectories**, from the event bus plus before-and-after frames.
-3. **Fork any desktop and profiles** (log in once, branch many).
-4. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
+1. **Recordings and trajectories**, from the event bus plus before-and-after frames.
+2. **Fork any desktop and profiles** (log in once, branch many).
+3. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
    per-call CLI processes on Windows.

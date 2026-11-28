@@ -251,3 +251,55 @@ func directRefusal(a netip.Addr, blockPrivate bool) string {
 	}
 	return ""
 }
+
+// hiddenPassword is how Redact shows a password.
+const hiddenPassword = "****"
+
+// KeepSecrets fills passwords shown as "****" (as in Redacted rules) from old, matching on
+// scheme, user and host, so rules read back from a status can be changed and sent again.
+// A hidden password with no match is an error rather than a wrong login.
+func (r Rules) KeepSecrets(old Rules) (Rules, error) {
+	known := map[string]string{}
+	add := func(list []string) {
+		for _, s := range list {
+			if u, err := ParseUpstream(s); err == nil && u.HasAuth {
+				known[u.Scheme+"://"+u.User+"@"+u.Host] = u.Password
+			}
+		}
+	}
+	add(old.Proxies)
+	for _, ps := range old.Routes {
+		add(ps)
+	}
+	fill := func(list []string) ([]string, error) {
+		out := make([]string, len(list))
+		for i, s := range list {
+			out[i] = s
+			u, err := ParseUpstream(s)
+			if err != nil || !u.HasAuth || u.Password != hiddenPassword {
+				continue
+			}
+			pw, ok := known[u.Scheme+"://"+u.User+"@"+u.Host]
+			if !ok {
+				return nil, fmt.Errorf("%w: %s hides a password adf does not have; give it in full", ErrBadRules, u)
+			}
+			u.Password = pw
+			out[i] = u.URL()
+		}
+		return out, nil
+	}
+	out := r
+	var err error
+	if out.Proxies, err = fill(r.Proxies); err != nil {
+		return Rules{}, err
+	}
+	if r.Routes != nil {
+		out.Routes = map[string][]string{}
+		for name, ps := range r.Routes {
+			if out.Routes[name], err = fill(ps); err != nil {
+				return Rules{}, err
+			}
+		}
+	}
+	return out, nil
+}

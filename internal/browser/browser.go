@@ -9,8 +9,10 @@ package browser
 
 import (
 	"context"
+	"crypto/rand"
 	"embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -71,6 +73,14 @@ type Options struct {
 	Port int
 	// Log receives diagnostics; nil discards them.
 	Log func(format string, args ...any)
+	// Flags, when set, returns extra Chromium flags for a desktop, such as its proxy. When
+	// they change, Restart (or the next start) relaunches Chromium with them.
+	Flags func(desktop string) []string
+	// ContextProxy, when set, may take over a context's proxy: it returns the proxy server
+	// Chromium should use instead (one that needs no login, such as a route port of the
+	// desktop's local proxy) and a release func for when the context closes. An empty server
+	// leaves the proxy to Chromium, which then signs in itself.
+	ContextProxy func(ctx context.Context, desktop, key, proxyURL string) (server string, release func(), err error)
 }
 
 // Manager keeps one DevTools connection per desktop. It is safe for concurrent use.
@@ -101,6 +111,7 @@ func (m *Manager) Close() {
 	m.mu.Unlock()
 	for _, s := range all {
 		_ = s.conn.Close()
+		s.releaseAll()
 	}
 }
 
@@ -112,6 +123,7 @@ func (m *Manager) Forget(desktop string) {
 	m.mu.Unlock()
 	if s != nil {
 		_ = s.conn.Close()
+		s.releaseAll()
 	}
 }
 
@@ -126,6 +138,7 @@ func (m *Manager) session(ctx context.Context, desktop string) (*session, error)
 			select {
 			case <-s.conn.Done():
 				delete(m.sessions, desktop)
+				go s.releaseAll()
 			default:
 				m.mu.Unlock()
 				return s, nil
@@ -186,14 +199,41 @@ func (m *Manager) connect(ctx context.Context, desktop string) (*session, error)
 // start runs Chromium in desktop, installing it first in desktops made from a template
 // that predates it.
 func (m *Manager) start(ctx context.Context, desktop string) error {
+	return m.run(ctx, desktop, "start")
+}
+
+// Reload relaunches Chromium in desktop if it runs with flags other than Flags gives now.
+// Its tabs are then lost. A desktop whose browser is not running is left alone.
+func (m *Manager) Reload(ctx context.Context, desktop string) error {
+	if m.opts.Exec == nil {
+		return nil
+	}
+	m.Forget(desktop)
+	return m.run(ctx, desktop, "reload")
+}
+
+// Restart relaunches Chromium in desktop, for example with new Flags. Its tabs are lost.
+func (m *Manager) Restart(ctx context.Context, desktop string) error {
+	m.Forget(desktop)
+	if m.opts.Exec == nil {
+		return nil
+	}
+	return m.run(ctx, desktop, "restart")
+}
+
+func (m *Manager) run(ctx context.Context, desktop, mode string) error {
 	port := strconv.Itoa(m.opts.Port)
-	_, err := m.opts.Exec(ctx, desktop, strings.NewReader(startScript), "sh", "-s", "--", port)
+	args := []string{"sh", "-s", "--", port, mode}
+	if m.opts.Flags != nil {
+		args = append(args, m.opts.Flags(desktop)...)
+	}
+	_, err := m.opts.Exec(ctx, desktop, strings.NewReader(startScript), args...)
 	if err != nil && exitCode(err) == exitNotInstalled {
 		progress(ctx, "installing Chromium in %s (one time, about a minute)", desktop)
 		if _, ierr := m.opts.Exec(ctx, desktop, strings.NewReader(installScript), "sh", "-s"); ierr != nil {
 			return fmt.Errorf("install Chromium in %s: %w", desktop, ierr)
 		}
-		_, err = m.opts.Exec(ctx, desktop, strings.NewReader(startScript), "sh", "-s", "--", port)
+		_, err = m.opts.Exec(ctx, desktop, strings.NewReader(startScript), args...)
 	}
 	if err != nil {
 		return fmt.Errorf("start Chromium in %s: %w", desktop, err)
@@ -232,7 +272,8 @@ type bcontext struct {
 	proxy     string // shown to users, without the password
 	user      string
 	pass      string
-	ephemeral bool // closed with its last tab
+	ephemeral bool   // closed with its last tab
+	release   func() // gives back a route taken by Options.ContextProxy; may be nil
 }
 
 type page struct {
@@ -713,6 +754,18 @@ func (s *session) newContext(ctx context.Context, req ContextRequest, ephemeral 
 	if err != nil {
 		return nil, err
 	}
+	var release func()
+	if server != "" && s.m.opts.ContextProxy != nil {
+		// The desktop routes through the host: the context gets a local route port, and its
+		// proxy login never enters the desktop.
+		local, rel, err := s.m.opts.ContextProxy(ctx, s.desktop, "ctx-"+randomKey(), strings.TrimSpace(req.Proxy))
+		if err != nil {
+			return nil, err
+		}
+		if local != "" {
+			server, user, pass, release = local, "", "", rel
+		}
+	}
 	params := map[string]any{"disposeOnDetach": false}
 	if server != "" {
 		params["proxyServer"] = server
@@ -726,9 +779,12 @@ func (s *session) newContext(ctx context.Context, req ContextRequest, ephemeral 
 		BrowserContextID string `json:"browserContextId"`
 	}
 	if err := s.conn.Call(ctx, "", "Target.createBrowserContext", params, &r); err != nil {
+		if release != nil {
+			release()
+		}
 		return nil, err
 	}
-	bc := &bcontext{id: r.BrowserContextID, proxy: shown, user: user, pass: pass, ephemeral: ephemeral}
+	bc := &bcontext{id: r.BrowserContextID, proxy: shown, user: user, pass: pass, ephemeral: ephemeral, release: release}
 	s.mu.Lock()
 	s.contexts[bc.id] = bc
 	s.mu.Unlock()
@@ -776,6 +832,9 @@ func (m *Manager) CloseContext(ctx context.Context, desktop, id string) error {
 func (s *session) disposeContext(ctx context.Context, cid string) error {
 	err := s.conn.Call(ctx, "", "Target.disposeBrowserContext", map[string]any{"browserContextId": cid}, nil)
 	s.mu.Lock()
+	if bc := s.contexts[cid]; bc != nil && bc.release != nil {
+		defer bc.release()
+	}
 	delete(s.contexts, cid)
 	for id, p := range s.pages {
 		if p.contextID == cid {
@@ -1145,3 +1204,26 @@ func (m *Manager) DialDevTools(ctx context.Context, desktop string) (net.Conn, e
 
 // DevToolsAddr is the DevTools address as the desktop sees it.
 func (m *Manager) DevToolsAddr() string { return m.addr() }
+
+func randomKey() string {
+	var b [6]byte
+	_, _ = rand.Read(b[:])
+	return hex.EncodeToString(b[:])
+}
+
+// releaseAll gives back every route the session's contexts took, for when the browser is
+// gone and its contexts with it.
+func (s *session) releaseAll() {
+	s.mu.Lock()
+	var rel []func()
+	for id, bc := range s.contexts {
+		if bc.release != nil {
+			rel = append(rel, bc.release)
+		}
+		delete(s.contexts, id)
+	}
+	s.mu.Unlock()
+	for _, r := range rel {
+		r()
+	}
+}

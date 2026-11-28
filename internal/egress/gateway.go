@@ -41,6 +41,7 @@ type Gateway struct {
 	rr     map[string]uint64    // round-robin position per desktop and route
 	flows  map[string]*flowRing
 	totals map[string]*Totals
+	extra  map[string]map[string][]string // unsaved routes per desktop, such as a browser context's
 	nextID atomic.Uint64
 }
 
@@ -270,13 +271,13 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	key := desktop
 	switch {
 	case r.Route != "":
-		ps, ok := rules.Routes[r.Route]
+		ps, ok := g.route(desktop, rules, r.Route)
 		if !ok {
 			return nil, "", &proxy.DeniedError{Reason: fmt.Sprintf("no route %q for this desktop", r.Route)}
 		}
 		proxies, key = ps, desktop+"\x00"+r.Route
 	case r.User != "":
-		ps, ok := rules.Routes[r.User]
+		ps, ok := g.route(desktop, rules, r.User)
 		if !ok {
 			return nil, "", proxy.ErrLogin
 		}
@@ -550,4 +551,63 @@ func (c *countedConn) Close() error {
 		atomic.AddInt64(&c.tot.Open, -1)
 	})
 	return c.Conn.Close()
+}
+
+// route returns the proxies of a named route, saved or not.
+func (g *Gateway) route(desktop string, rules Rules, name string) ([]string, bool) {
+	if ps, ok := rules.Routes[name]; ok {
+		return ps, true
+	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	ps, ok := g.extra[desktop][name]
+	return ps, ok
+}
+
+// AddRoute adds a route that is not saved with the rules, such as a browser context's, and
+// returns a func that removes it again.
+func (g *Gateway) AddRoute(desktop, name string, proxies []string) (remove func(), err error) {
+	ps, err := normProxies(proxies)
+	if err != nil {
+		return nil, err
+	}
+	g.mu.Lock()
+	if g.extra == nil {
+		g.extra = map[string]map[string][]string{}
+	}
+	if g.extra[desktop] == nil {
+		g.extra[desktop] = map[string][]string{}
+	}
+	g.extra[desktop][name] = ps
+	g.mu.Unlock()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			g.mu.Lock()
+			delete(g.extra[desktop], name)
+			if len(g.extra[desktop]) == 0 {
+				delete(g.extra, desktop)
+			}
+			g.mu.Unlock()
+		})
+	}, nil
+}
+
+// RouteNames lists a desktop's routes, saved and not, sorted.
+func (g *Gateway) RouteNames(desktop string) []string {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	seen := map[string]bool{}
+	for name := range g.rules[desktop].Routes {
+		seen[name] = true
+	}
+	for name := range g.extra[desktop] {
+		seen[name] = true
+	}
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }

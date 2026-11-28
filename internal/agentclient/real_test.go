@@ -16,6 +16,7 @@ import (
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentbin"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress/proxy"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
@@ -131,5 +132,53 @@ func TestRealAgentOverSmolvmExec(t *testing.T) {
 	t.Logf("tunnel download: %d MiB in %s = %.1f MiB/s", n>>20, el.Round(time.Millisecond), float64(n)/(1<<20)/el.Seconds())
 	if n != size {
 		t.Fatalf("read %d bytes, want %d", n, size)
+	}
+
+	// Egress: an app in the guest (busybox wget, which reads http_proxy) reaches a page served
+	// on the host only through the agent's local proxy and the host's opener.
+	site, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer site.Close()
+	go func() {
+		for {
+			sc, err := site.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer sc.Close()
+				buf := make([]byte, 4096)
+				_, _ = sc.Read(buf)
+				io.WriteString(sc, "HTTP/1.0 200 OK\r\nContent-Type: text/plain\r\n\r\nhello from the host\n")
+			}()
+		}
+	}()
+	var targets []string
+	c.SetOpener(func(ctx context.Context, r proxy.Request) (net.Conn, error) {
+		targets = append(targets, r.Target)
+		if !strings.HasPrefix(r.Target, "site.test:") {
+			return nil, &proxy.DeniedError{Reason: "not on the allow list"}
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", site.Addr().String())
+	})
+	res, err := c.Egress(ctx, agentproto.EgressParams{Enabled: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("local proxy in the guest: %s", res.Listen)
+	start = time.Now()
+	out, err = c.Exec(ctx, nil, "wget", "-q", "-O-", "http://site.test/")
+	if err != nil || !strings.Contains(string(out), "hello from the host") {
+		t.Fatalf("wget through the local proxy: %q, %v (targets %q)", out, err, targets)
+	}
+	t.Logf("page through the local proxy: %s", time.Since(start).Round(time.Millisecond))
+	if out, err := c.Exec(ctx, nil, "wget", "-q", "-O-", "http://elsewhere.test/"); err == nil {
+		t.Fatalf("a refused destination loaded: %q", out)
+	}
+	if _, err := c.Egress(ctx, agentproto.EgressParams{}); err != nil {
+		t.Fatal(err)
 	}
 }

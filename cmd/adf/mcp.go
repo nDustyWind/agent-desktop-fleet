@@ -50,6 +50,9 @@ func mcpCommand(a *app) *cobra.Command {
 			if b := a.browser(); b != nil {
 				opts.Browser = b
 			}
+			if e := a.egress(); e != nil {
+				opts.Egress = e
+			}
 			server := mcpserver.New(a.fleet, opts)
 			if httpAddr == "" {
 				return server.Run(cmd.Context(), &mcp.StdioTransport{})

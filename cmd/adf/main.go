@@ -21,6 +21,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/api"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/daemon"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/host"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
@@ -38,6 +39,7 @@ type app struct {
 	rec    activity.Recorder // where front ends record their actions
 	client *api.Client       // set when fleet is the daemon
 	local  *fleet.Manager    // set when fleet runs in this process
+	eg     *daemon.Egress    // egress for the fleet in this process, when it has guest agents
 }
 
 // localMode reports whether commands run the fleet in-process instead of through the daemon.
@@ -147,8 +149,41 @@ func (a *app) newManager(log io.Writer) (*fleet.Manager, error) {
 			}
 		}
 		m.Agents = pool
+		if a.eg, err = newEgress(m, pool, rt, log); err != nil {
+			return nil, err
+		}
 	}
 	return m, nil
+}
+
+// newEgress loads every desktop's egress rules from adf's data folder and returns the
+// service that applies them.
+func newEgress(m *fleet.Manager, pool *agentclient.Pool, rt *smolvm.Client, log io.Writer) (*daemon.Egress, error) {
+	dir, err := activity.Dir()
+	if err != nil {
+		return nil, err
+	}
+	store := egress.FileStore{Path: filepath.Join(dir, "egress.json")}
+	all, err := store.Load()
+	if err != nil {
+		return nil, fmt.Errorf("egress rules: %w", err)
+	}
+	gw := &egress.Gateway{Persist: store.Save}
+	if err := gw.Load(all); err != nil && log != nil {
+		fmt.Fprintf(log, "egress: some saved rules were skipped: %v\n", err)
+	}
+	return daemon.NewEgress(m, pool, gw, rt.UpdateEgress, log), nil
+}
+
+// egress returns the egress service: the daemon's, or this process's. Nil means none.
+func (a *app) egress() service.Egress {
+	if a.client != nil {
+		return a.client
+	}
+	if a.eg != nil {
+		return a.eg
+	}
+	return nil
 }
 
 // agentTransport is how adf reaches guest agents: "tcp" (a listening agent on a published
@@ -252,6 +287,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(daemonCommand(a))
 	root.AddCommand(mcpCommand(a))
 	root.AddCommand(browserCommand(a))
+	root.AddCommand(egressCommand(a))
 	root.AddCommand(cuaServerCommand(a))
 	root.AddCommand(consoleCommand(a))
 	root.AddCommand(skillCommand())
@@ -275,7 +311,7 @@ func (a *app) browser() service.Browser {
 	}
 	if a.local != nil {
 		if pool, ok := a.local.Agents.(*agentclient.Pool); ok && pool != nil {
-			return daemon.NewBrowser(a.local, pool, os.Stderr)
+			return daemon.NewBrowser(a.local, pool, a.eg, os.Stderr)
 		}
 	}
 	return nil

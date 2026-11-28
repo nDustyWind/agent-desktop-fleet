@@ -45,6 +45,10 @@ For anything in a web page, the `browser_*` tools are faster and more exact than
 - `browser_screenshot` captures only the page, when you need to see layout. Fall back to `screenshot` and `click` for anything outside the browser or when a page resists the tools (canvas apps, some captchas).
 - close tabs you are done with (`browser_close`).
 
+### Proxies and network limits
+
+When the user wants a desktop to go out through a proxy, to reach only some sites, or to be cut off from everything else, use `egress_set` on that desktop before the work: `proxies` (several rotate, with failover; `rotate: "round-robin"` for a new one per connection), `allow` and `deny` lists of hosts, IPs or ranges, and `strict` so nothing in the desktop gets out except through adf (it may restart the desktop once; do it first). Proxy logins stay on the host. `egress_status` shows the rules and failed proxies; `egress_flows` shows recent connections and why any were refused, which is where to look when a page will not load. Never put proxy passwords in commands run inside the desktop.
+
 Driving tips worth passing on:
 - every action returns a screenshot, so there is no need for a separate one; use `screenshot` with `wait_seconds` when a page is still loading
 - `ctrl+l` then typing a URL is faster than clicking around; zooming out with `ctrl+minus` shows more of a long page

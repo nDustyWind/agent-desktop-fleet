@@ -130,6 +130,9 @@ type Manager struct {
 	// branch smolvm supports on Windows. A paused template then counts as a ready branch
 	// source: it was warm when it was frozen, and resuming it under live children is unsafe.
 	FreezeSource bool
+	// Deleted, when set, is called with a desktop's name after it is deleted, so state kept
+	// elsewhere for it (such as egress rules) goes with it.
+	Deleted func(name string)
 	// AgentPort, when not zero, is the guest port a listening agent serves on (see
 	// agentproto.GuestPort). The template then publishes it, which also gives it a real
 	// network device, and every desktop publishes it on a host port of its own, recorded in
@@ -649,6 +652,9 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	}
 	err = m.RT.Delete(ctx, mc.Name, false)
 	m.changed(mc.Name)
+	if err == nil && m.Deleted != nil {
+		m.Deleted(name)
+	}
 	return err
 }
 

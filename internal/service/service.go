@@ -7,9 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/browser"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 )
 
@@ -69,3 +71,32 @@ type Browser interface {
 }
 
 var _ Browser = (*browser.Manager)(nil)
+
+// Egress routes desktops' outbound connections through the host: upstream proxies with
+// rotation and failover, allow and deny lists, and strict mode, which lets nothing out but
+// what goes through adf.
+type Egress interface {
+	EgressStatus(ctx context.Context, desktop string) (EgressStatus, error)
+	// SetEgress replaces a desktop's rules and applies them.
+	SetEgress(ctx context.Context, desktop string, r egress.Rules) (EgressStatus, error)
+	// ClearEgress removes a desktop's rules: it goes direct again, as if never set up.
+	ClearEgress(ctx context.Context, desktop string) error
+	// EgressFlows returns up to n recent connections, newest first (0 for all kept).
+	EgressFlows(ctx context.Context, desktop string, n int) ([]egress.Flow, error)
+}
+
+// EgressStatus is a desktop's egress setup and what it has done.
+type EgressStatus struct {
+	Desktop string `json:"desktop"`
+	// Enabled means the desktop has rules; without them it reaches the network directly.
+	Enabled bool         `json:"enabled"`
+	Rules   egress.Rules `json:"rules"` // passwords hidden
+	Summary string       `json:"summary"`
+	// Proxy is where apps in the desktop reach adf's local proxy, once the desktop's agent
+	// runs it. Commands adf runs there get it in HTTP_PROXY and friends.
+	Proxy    string               `json:"proxy,omitempty"`
+	Totals   egress.Totals        `json:"totals"`
+	DownTill map[string]time.Time `json:"proxies_down,omitempty"` // proxies tried last until then
+	// Note says what applying the rules took, such as restarting the desktop.
+	Note string `json:"note,omitempty"`
+}

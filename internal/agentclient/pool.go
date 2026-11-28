@@ -30,6 +30,9 @@ type Pool struct {
 	Backoff time.Duration
 	// Log receives one line per connection change; nil discards them.
 	Log io.Writer
+	// OnConnect, when set, runs on each new connection before anyone else gets it, for
+	// example to start the desktop's local proxy. Its error is logged, not returned.
+	OnConnect func(ctx context.Context, machine string, c *Client) error
 
 	mu    sync.Mutex
 	conns map[string]*entry
@@ -196,7 +199,14 @@ func (p *Pool) connect(ctx context.Context, machine string) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return Connect(ctx, rwc, p.helloTimeout())
+	c, err := Connect(ctx, rwc, p.helloTimeout())
+	if err != nil || p.OnConnect == nil {
+		return c, err
+	}
+	if err := p.OnConnect(ctx, machine, c); err != nil {
+		p.logf("guest agent in %s: %v", machine, err)
+	}
+	return c, nil
 }
 
 // Forget implements fleet.AgentPool.

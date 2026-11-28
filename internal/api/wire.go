@@ -16,6 +16,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/browser"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/cdp"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
@@ -135,7 +136,8 @@ func toWire(err error) (int, WireError) {
 	case errors.Is(err, fleet.ErrInvalidName):
 		w.Kind = KindInvalidName
 		return http.StatusBadRequest, w
-	case errors.Is(err, computer.ErrInvalid), errors.Is(err, browser.ErrBadInput):
+	case errors.Is(err, computer.ErrInvalid), errors.Is(err, browser.ErrBadInput),
+		errors.Is(err, egress.ErrBadRules), errors.Is(err, egress.ErrBadProxy):
 		w.Kind = KindInvalidInput
 		return http.StatusBadRequest, w
 	case errors.Is(err, browser.ErrNoTab):
@@ -203,7 +205,8 @@ func (e *RemoteError) Is(target error) bool {
 	case KindInvalidName:
 		return target == fleet.ErrInvalidName
 	case KindInvalidInput:
-		return target == computer.ErrInvalid || target == browser.ErrBadInput
+		return target == computer.ErrInvalid || target == browser.ErrBadInput ||
+			target == egress.ErrBadRules || target == egress.ErrBadProxy
 	case KindNoTab:
 		return target == browser.ErrNoTab
 	case KindNoContext:

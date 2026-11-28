@@ -24,6 +24,8 @@ type Options struct {
 	Activity activity.Recorder // receives one event per tool call that touches a desktop; nil disables
 	// Browser adds the browser_* tools; nil leaves them out.
 	Browser service.Browser
+	// Egress adds the egress_* tools; nil leaves them out.
+	Egress service.Egress
 }
 
 // DefaultSettle gives pages a moment to react before the follow-up screenshot.
@@ -51,6 +53,7 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 	t.addActions(server)
 	t.addCommand(server)
 	t.addBrowser(server)
+	t.addEgress(server)
 	return server
 }
 

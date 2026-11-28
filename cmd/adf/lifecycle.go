@@ -9,8 +9,10 @@ import (
 
 	"github.com/spf13/cobra"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -69,24 +71,52 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		},
 	}
 
+	var createEgress egressFlags
 	create := &cobra.Command{
 		Use:   "create NAME...",
 		Short: "Create running desktops branched from the warm template",
-		Args:  cobra.MinimumNArgs(1),
+		Long: "Create running desktops branched from the warm template. The egress flags (--proxy,\n" +
+			"--strict and the rest, as in 'adf egress set') give each new desktop those egress rules.",
+		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			withEgress := createEgress.given(cmd.Flags())
+			var rules egress.Rules
+			if withEgress {
+				var err error
+				if rules, err = createEgress.rules(cmd.InOrStdin()); err != nil {
+					return err
+				}
+			}
 			if err := a.setup(); err != nil {
 				return err
 			}
+			var eg service.Egress
+			if withEgress {
+				if eg = a.egress(); eg == nil {
+					return errors.New("egress needs the guest agent; unset ADF_AGENT=off")
+				}
+			}
 			for _, name := range args {
 				start := time.Now()
-				if _, err := a.fleet.CreateDesktop(a.progress(cmd.Context(), cmd.ErrOrStderr()), name); err != nil {
+				ctx := a.progress(cmd.Context(), cmd.ErrOrStderr())
+				if _, err := a.fleet.CreateDesktop(ctx, name); err != nil {
 					return err
 				}
-				fmt.Fprintf(cmd.OutOrStdout(), "created %s in %s\n", name, time.Since(start).Round(10*time.Millisecond))
+				took := time.Since(start).Round(10 * time.Millisecond)
+				if eg == nil {
+					fmt.Fprintf(cmd.OutOrStdout(), "created %s in %s\n", name, took)
+					continue
+				}
+				st, err := eg.SetEgress(ctx, name, rules)
+				if err != nil {
+					return fmt.Errorf("created %s, but setting its egress rules failed: %w", name, err)
+				}
+				fmt.Fprintf(cmd.OutOrStdout(), "created %s in %s (%s)\n", name, took, st.Summary)
 			}
 			return nil
 		},
 	}
+	createEgress.register(create.Flags())
 
 	ls := &cobra.Command{
 		Use:   "ls",
