@@ -34,13 +34,13 @@ $headers = @{ 'User-Agent' = 'adf-installer' }
 
 $version = $env:ADF_VERSION
 if (-not $version) {
-    # The newest release whose tag looks like vX.Y.Z (image releases use image-vN tags).
+    # The release GitHub marks as latest: never a draft, a prerelease or a desktop image
+    # release (image-vN), so each new adf release is picked up as soon as it is published.
     try {
-        $releases = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$repo/releases?per_page=30"
-    } catch { Fail "could not look up the latest release: $_" }
-    $tag = ($releases | Where-Object { $_.tag_name -match '^v\d' } | Select-Object -First 1).tag_name
-    if (-not $tag) { Fail 'no adf release found' }
-    $version = $tag
+        $latest = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/$repo/releases/latest"
+    } catch { Fail "could not look up the latest release of $repo`: $_" }
+    if ($latest.tag_name -notmatch '^v\d+\.\d+\.\d+$') { Fail "the latest release of $repo is $($latest.tag_name), not an adf version" }
+    $version = $latest.tag_name
 }
 $version = $version.TrimStart('v')
 

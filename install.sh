@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.sh | sh
 #
 # Options (environment variables):
-#   ADF_VERSION      version to install, such as 0.1.0 (default: the latest release)
+#   ADF_VERSION      version to install, such as 0.2.0 (default: the latest release)
 #   ADF_INSTALL_DIR  where to put adf (default: ~/.local/bin)
 #   ADF_SKIP_SMOLVM  set to 1 to skip installing smolvm
 #   ADF_BASE_URL     download from this base URL instead of GitHub Releases (for testing)
@@ -31,11 +31,15 @@ esac
 
 version="${ADF_VERSION:-}"
 if [ -z "$version" ]; then
-  # The newest release whose tag looks like vX.Y.Z (image releases use image-vN tags).
-  version="$(curl -fsSL "https://api.github.com/repos/${repo}/releases?per_page=30" \
-    | grep -o '"tag_name": *"v[0-9][^"]*"' | head -1 | sed 's/.*"v\([^"]*\)"/\1/')" \
-    || fail "could not look up the latest release"
-  [ -n "$version" ] || fail "no adf release found"
+  # The release GitHub marks as latest: never a draft, a prerelease or a desktop image
+  # release (image-vN), so each new adf release is picked up as soon as it is published.
+  tag="$(curl -fsSL "https://api.github.com/repos/${repo}/releases/latest" \
+    | grep -o '"tag_name": *"[^"]*"' | head -1 | sed 's/.*"\([^"]*\)"$/\1/')" \
+    || fail "could not look up the latest release of ${repo}"
+  case "$tag" in
+    v[0-9]*.[0-9]*.[0-9]*) version="$tag" ;;
+    *) fail "the latest release of ${repo} is '${tag}', not an adf version" ;;
+  esac
 fi
 version="${version#v}"
 
