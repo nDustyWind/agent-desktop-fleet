@@ -77,7 +77,10 @@ func serveTCP(ctx context.Context, addr, tokenFile, display string) int {
 		fmt.Fprintln(os.Stderr, "adf-agent:", err)
 		return 1
 	}
-	if err := agent.ServeListener(ctx, l, token, agent.Options{Display: display, Log: os.Stderr}); err != nil {
+	// One local proxy for the process, so it keeps running when adf reconnects.
+	hub := &agent.EgressHub{Log: os.Stderr}
+	defer hub.Close()
+	if err := agent.ServeListener(ctx, l, token, agent.Options{Display: display, Log: os.Stderr, Egress: hub}); err != nil {
 		fmt.Fprintln(os.Stderr, "adf-agent:", err)
 		return 1
 	}
