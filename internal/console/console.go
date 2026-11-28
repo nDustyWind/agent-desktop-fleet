@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
+	"os"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -36,6 +37,9 @@ type Options struct {
 	StatsEvery   time.Duration     // metrics refresh period (default 3 s)
 	IdlePause    time.Duration     // shown to people: idle desktops pause after this (0 means off)
 	AdfPath      string            // shown in the empty state, for the MCP setup command
+	// WebDir, when set, serves the page from this folder instead of the copy built into adf, so
+	// changes to it show on reload. For working on the console.
+	WebDir string
 }
 
 // Server is the console backend.
@@ -96,13 +100,23 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/desktops/{name}/input", s.handleInput)
 	api.HandleFunc("GET /api/activity", s.handleActivity)
 
-	web, err := fs.Sub(webFS, "web")
-	if err != nil {
-		panic(err) // the embedded directory always exists
+	var files http.Handler
+	if s.opts.WebDir != "" {
+		disk := http.FileServerFS(os.DirFS(s.opts.WebDir))
+		files = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "no-store") // edits show on the next reload
+			disk.ServeHTTP(w, r)
+		})
+	} else {
+		web, err := fs.Sub(webFS, "web")
+		if err != nil {
+			panic(err) // the embedded directory always exists
+		}
+		files = http.FileServerFS(web)
 	}
 	root := http.NewServeMux()
 	root.Handle("/api/", httpauth.RequireToken(s.opts.Token, api))
-	root.Handle("/", http.FileServerFS(web))
+	root.Handle("/", files)
 	return root
 }
 

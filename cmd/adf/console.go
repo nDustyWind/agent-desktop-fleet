@@ -21,18 +21,33 @@ import (
 func consoleCommand(a *app) *cobra.Command {
 	var addr string
 	var noOpen bool
+	var demoMode, demoEmpty bool
+	var webDir string
 	cmd := &cobra.Command{
 		Use:   "console",
 		Short: "Open the web console: every desktop live, takeover and agent activity",
 		Long: "Open the web console. The adf daemon serves it; this prints its link, which carries a\n" +
 			"one-time token, and opens it in your browser. With ADF_DAEMON=off this command serves\n" +
-			"the console itself on --addr until you press Ctrl+C.",
+			"the console itself on --addr until you press Ctrl+C.\n\n" +
+			"To work on the console without VMs:\n\n" +
+			"  adf console --demo --web internal/console/web   # from a clone of adf; reload to see edits",
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
+			if webDir != "" {
+				if fi, err := os.Stat(webDir); err != nil || !fi.IsDir() {
+					return fmt.Errorf("--web %s: not a folder", webDir)
+				}
+			}
+			if demoMode {
+				return serveDemoConsole(cmd, addr, webDir, noOpen, demoEmpty)
+			}
 			if err := a.setup(); err != nil {
 				return err
 			}
 			if a.client != nil {
+				if webDir != "" {
+					return errors.New("--web works with --demo, or with ADF_DAEMON=off; the daemon serves its built-in page")
+				}
 				info, err := a.client.Info(cmd.Context())
 				if err != nil {
 					return err
@@ -43,16 +58,19 @@ func consoleCommand(a *app) *cobra.Command {
 				}
 				return nil
 			}
-			return serveLocalConsole(cmd, a, addr, noOpen)
+			return serveLocalConsole(cmd, a, addr, webDir, noOpen)
 		},
 	}
-	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:7300", "address to serve the console on (only with ADF_DAEMON=off)")
+	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:7300", "address to serve the console on (with --demo or ADF_DAEMON=off)")
 	cmd.Flags().BoolVar(&noOpen, "no-open", false, "do not open a browser")
+	cmd.Flags().BoolVar(&demoMode, "demo", false, "serve the console on pretend desktops, without VMs, to work on the console")
+	cmd.Flags().BoolVar(&demoEmpty, "empty", false, "with --demo, start with no desktops")
+	cmd.Flags().StringVar(&webDir, "web", "", "serve the page from this folder (such as internal/console/web) instead of the built-in copy; with --demo or ADF_DAEMON=off")
 	return cmd
 }
 
 // serveLocalConsole serves the console from this process, for ADF_DAEMON=off.
-func serveLocalConsole(cmd *cobra.Command, a *app, addr string, noOpen bool) error {
+func serveLocalConsole(cmd *cobra.Command, a *app, addr, webDir string, noOpen bool) error {
 	token, err := httpauth.NewToken()
 	if err != nil {
 		return err
@@ -61,7 +79,7 @@ func serveLocalConsole(cmd *cobra.Command, a *app, addr string, noOpen bool) err
 	if err != nil {
 		return err
 	}
-	opts := console.Options{Token: token, IdlePause: idle}
+	opts := console.Options{Token: token, IdlePause: idle, WebDir: webDir}
 	if exe, err := os.Executable(); err == nil {
 		opts.AdfPath = exe
 	}

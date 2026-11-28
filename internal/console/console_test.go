@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -496,5 +497,21 @@ func TestStatusReportsIdlePauseAndPath(t *testing.T) {
 	decode(t, do(t, ts, "GET", "/api/status", "", true), &out)
 	if out.IdlePauseSeconds != 600 || out.AdfPath != "/opt/adf/adf" {
 		t.Fatalf("status = %+v", out)
+	}
+}
+
+func TestWebDirServesThePageFromDisk(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "index.html"), []byte("<p>edited</p>"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, ts := newServer(t, newRuntime(), Options{WebDir: dir})
+	res := do(t, ts, "GET", "/", "", false)
+	body, _ := io.ReadAll(res.Body)
+	if string(body) != "<p>edited</p>" || res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("got %q, cache %q", body, res.Header.Get("Cache-Control"))
+	}
+	if res := do(t, ts, "GET", "/api/status", "", true); res.StatusCode != http.StatusOK {
+		t.Fatalf("api status = %d", res.StatusCode)
 	}
 }
