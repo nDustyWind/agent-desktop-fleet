@@ -76,8 +76,8 @@ func TestRunSkillInstallWritesAndIsIdempotent(t *testing.T) {
 		}
 	}
 	text := out.String()
-	for _, want := range []string{"installed for Claude Code: ~/.claude/skills/adf-desktops/SKILL.md",
-		"installed for Codex: ~/.agents/skills/adf-desktops/SKILL.md",
+	for _, want := range []string{"installed for Claude Code: ~" + filepath.FromSlash("/.claude/skills/adf-desktops/SKILL.md"),
+		"installed for Codex: ~" + filepath.FromSlash("/.agents/skills/adf-desktops/SKILL.md"),
 		"claude mcp add --scope user adf -- /usr/local/bin/adf mcp",
 		"codex mcp add adf -- /usr/local/bin/adf mcp"} {
 		if !strings.Contains(text, want) {
@@ -129,5 +129,16 @@ func TestRunSkillInstallNoAgents(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "No coding agents found") {
 		t.Errorf("output: %s", out.String())
+	}
+}
+
+func TestMCPHintsQuoteWindowsPaths(t *testing.T) {
+	targets := []skillTarget{{agents: []string{"Claude Code", "Cursor"}}}
+	hints := strings.Join(mcpHints(targets, `C:\Program Files\adf\adf.exe`), "\n")
+	if !strings.Contains(hints, `-- "C:\Program Files\adf\adf.exe" mcp`) {
+		t.Errorf("a path with spaces must be quoted:\n%s", hints)
+	}
+	if !strings.Contains(hints, `"command":"C:\\Program Files\\adf\\adf.exe"`) {
+		t.Errorf("the Cursor JSON must escape backslashes:\n%s", hints)
 	}
 }

@@ -355,7 +355,7 @@ func scrollDetail(p params) string {
 
 // scrollBy scrolls vertically by dy and horizontally by dx wheel clicks at at (or at the
 // pointer when at is nil). Positive dy is up and positive dx is right.
-func scrollBy(ctx context.Context, c *computer.Computer, at *computer.Point, dx, dy int) error {
+func scrollBy(ctx context.Context, c computer.Actions, at *computer.Point, dx, dy int) error {
 	if dx == 0 && dy == 0 {
 		if at != nil {
 			return c.Move(ctx, at.X, at.Y)
@@ -377,7 +377,7 @@ func scrollBy(ctx context.Context, c *computer.Computer, at *computer.Point, dx,
 // scrollSteps turns the wheel n clicks. Zero does nothing, a negative n counts as its size
 // (Cua's scroll_down took abs(clicks)), and more than computer.MaxScroll is capped, since
 // larger values are usually pixels mistaken for clicks.
-func scrollSteps(ctx context.Context, c *computer.Computer, at *computer.Point, dir computer.Direction, n int) error {
+func scrollSteps(ctx context.Context, c computer.Actions, at *computer.Point, dir computer.Direction, n int) error {
 	n = min(abs(n), computer.MaxScroll)
 	if n == 0 {
 		return nil

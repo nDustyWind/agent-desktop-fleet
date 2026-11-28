@@ -1,6 +1,6 @@
 name: Release
 
-# Push a tag such as v0.1.0 to publish adf for Apple silicon Macs and Linux, then update the
+# Push a tag such as v0.1.0 to publish adf for Windows, Apple silicon Macs and Linux, then update the
 # Homebrew formula in Formula/adf.rb on main.
 on:
   push:
@@ -27,7 +27,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/checksums.txt \
+          gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.zip dist/checksums.txt \
             --repo "${GITHUB_REPOSITORY}" --title "adf ${GITHUB_REF_NAME}" --generate-notes --latest
       - name: Update the Homebrew formula
         run: |

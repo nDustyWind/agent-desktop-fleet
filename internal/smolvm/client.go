@@ -75,6 +75,9 @@ type BranchOpts struct {
 	From   string
 	Name   string
 	Labels map[string]string
+	// FreezeSource pauses the source and branches from its checkpoint. Windows hosts need
+	// it: smolvm cannot keep a branch source running there.
+	FreezeSource bool
 }
 
 // labelArgs returns --label flags in a stable order.
@@ -116,6 +119,9 @@ func (c *Client) Start(ctx context.Context, name string, branchable bool) error 
 // Branch creates a running copy-on-write child of a running branchable machine.
 func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	args := append([]string{"--from", o.From, "--name", o.Name}, labelArgs(o.Labels)...)
+	if o.FreezeSource {
+		args = append(args, "--freeze-source")
+	}
 	_, err := c.machine(ctx, nil, "branch", args...)
 	return err
 }

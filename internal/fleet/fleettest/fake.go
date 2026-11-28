@@ -23,6 +23,8 @@ type Fake struct {
 	ExecFunc func(name, stdin string, argv []string) ([]byte, error)
 	// StartDelay makes Start take time, like a real boot, so tests can expose races.
 	StartDelay time.Duration
+	// BranchDelay makes Branch take time, so tests can expose admission races.
+	BranchDelay time.Duration
 	// StatsFunc decides each Stats result. Nil returns zero stats.
 	StatsFunc func(name string) (smolvm.Stats, error)
 }
@@ -92,8 +94,19 @@ func (f *Fake) Start(_ context.Context, name string, branchable bool) error {
 // Branch implements fleet.Runtime.
 func (f *Fake) Branch(_ context.Context, o smolvm.BranchOpts) error {
 	f.mu.Lock()
+	delay := f.BranchDelay
+	f.mu.Unlock()
+	time.Sleep(delay)
+	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.record(fmt.Sprintf("branch %s->%s %s", o.From, o.Name, labelString(o.Labels)))
+	suffix := ""
+	if o.FreezeSource {
+		suffix = " freeze"
+		if src, ok := f.Machines[o.From]; ok {
+			src.State = "paused"
+		}
+	}
+	f.record(fmt.Sprintf("branch %s->%s %s%s", o.From, o.Name, labelString(o.Labels), suffix))
 	if _, ok := f.Machines[o.Name]; ok {
 		return fmt.Errorf("machine %s already exists", o.Name)
 	}

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -40,7 +41,8 @@ func TestAppendAndReadFrom(t *testing.T) {
 		t.Fatalf("third read: events=%+v cur=%d", events, cur3)
 	}
 	fi, err := os.Stat(path)
-	if err != nil || fi.Mode().Perm() != 0o600 {
+	// Windows has no Unix modes; the file is private through the per-user profile ACL.
+	if err != nil || (runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600) {
 		t.Fatalf("log file mode = %v, want 0600", fi.Mode().Perm())
 	}
 }

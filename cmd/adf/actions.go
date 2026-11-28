@@ -161,7 +161,7 @@ func actionCommands(a *app) []*cobra.Command {
 			if err := a.setup(); err != nil {
 				return err
 			}
-			out, err := a.fleet.Exec(cmd.Context(), args[0], args[1:]...)
+			out, err := a.fleet.ExecStdin(cmd.Context(), args[0], nil, args[1:]...)
 			if _, werr := cmd.OutOrStdout().Write(out); werr != nil && err == nil {
 				err = werr
 			}

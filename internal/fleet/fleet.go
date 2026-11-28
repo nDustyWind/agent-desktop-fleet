@@ -2,6 +2,7 @@
 package fleet
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -13,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/host"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
@@ -42,6 +44,35 @@ type Runtime interface {
 	Pause(ctx context.Context, name string) error
 	Resume(ctx context.Context, name string) error
 }
+
+// Usage is a running desktop's CPU and memory use, as seen inside the guest.
+type Usage struct {
+	CPUPercent    float64 `json:"cpu_percent"`
+	MemUsedBytes  int64   `json:"mem_used_bytes"`
+	MemTotalBytes int64   `json:"mem_total_bytes"`
+}
+
+// Agent is a live connection to the guest agent in one desktop. Errors that wrap
+// agentproto.ErrTransport mean the connection failed, not the work; a non-zero exit of a
+// command comes back as *runner.ExitError, as it does from the runtime.
+type Agent interface {
+	Exec(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error)
+	Capture(ctx context.Context, format string, quality int) ([]byte, error)
+	Stats(ctx context.Context) (Usage, error)
+}
+
+// AgentPool hands out guest agent connections by runtime machine name.
+type AgentPool interface {
+	// Get returns a connected agent, or nil when none can be used now; callers then use the
+	// runtime directly. It may take a moment the first time it reaches a desktop.
+	Get(ctx context.Context, machine string) Agent
+	// Forget closes the connection to machine, if any, and clears any backoff, because the
+	// machine was started, stopped, paused or deleted.
+	Forget(machine string)
+}
+
+// GuestExec runs a command inside one machine, the way Runtime.Exec does.
+type GuestExec func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error)
 
 // Errors callers can test with errors.Is.
 var (
@@ -82,8 +113,41 @@ type Manager struct {
 	// PauseUnsupported, when set, explains why desktops cannot be paused on this host. Sleep
 	// then stops desktops instead, and PauseIdle does nothing.
 	PauseUnsupported string
+	// ListTTL lets machine lists be reused for this long. Every change the Manager makes
+	// invalidates the cached list, so a long TTL is only safe when this Manager is the only
+	// thing changing machines (the adf daemon). 0 lists afresh each time; concurrent callers
+	// still share one list call.
+	ListTTL time.Duration
+	// Agents, when set, routes commands, screenshots and stats through the guest agent in
+	// each desktop instead of starting a runtime exec for every action.
+	Agents AgentPool
+	// PrepareGuest, when set, runs on the template after it is provisioned, for example to
+	// install or update the guest agent. A failure is logged and does not fail the template.
+	PrepareGuest func(ctx context.Context, exec GuestExec) error
+	// FreezeSource branches desktops from a paused (frozen) template, the only kind of
+	// branch smolvm supports on Windows. A paused template then counts as a ready branch
+	// source: it was warm when it was frozen, and resuming it under live children is unsafe.
+	FreezeSource bool
 
 	mu sync.Mutex // serializes template operations; tool calls may arrive concurrently
+
+	// admitMu makes the capacity check and the reservation it grants one step, so desktops
+	// created or woken at the same time cannot all pass the check and overload the host.
+	admitMu  sync.Mutex
+	reserved int // desktops admitted but not yet running
+
+	listMu   sync.Mutex
+	listGen  uint64 // bumped by invalidate; a list started before a bump is not cached
+	listAt   time.Time
+	listData []smolvm.Machine
+	listCall *listCall
+}
+
+type listCall struct {
+	done chan struct{}
+	gen  uint64
+	ms   []smolvm.Machine
+	err  error
 }
 
 // NewManager returns a Manager with default settings.
@@ -116,18 +180,87 @@ func WithProgress(ctx context.Context, fn func(msg string)) context.Context {
 	return context.WithValue(ctx, progressKey{}, fn)
 }
 
+// ProgressFrom returns the progress function set with WithProgress, or nil.
+func ProgressFrom(ctx context.Context) func(msg string) {
+	fn, _ := ctx.Value(progressKey{}).(func(string))
+	return fn
+}
+
 func (m *Manager) logf(ctx context.Context, format string, args ...any) {
 	msg := fmt.Sprintf(format, args...)
 	if m.Log != nil {
 		fmt.Fprintln(m.Log, msg)
 	}
-	if fn, ok := ctx.Value(progressKey{}).(func(string)); ok && fn != nil {
+	if fn := ProgressFrom(ctx); fn != nil {
 		fn(msg)
 	}
 }
 
+// machines lists the runtime's machines. Concurrent callers share one list call, and with
+// ListTTL set a recent list is reused until something changes a machine.
+func (m *Manager) machines(ctx context.Context) ([]smolvm.Machine, error) {
+	m.listMu.Lock()
+	if m.ListTTL > 0 && m.listData != nil && time.Since(m.listAt) < m.ListTTL {
+		out := append([]smolvm.Machine(nil), m.listData...)
+		m.listMu.Unlock()
+		return out, nil
+	}
+	call := m.listCall
+	if call == nil {
+		call = &listCall{done: make(chan struct{}), gen: m.listGen}
+		m.listCall = call
+		go m.runList(ctx, call)
+	}
+	m.listMu.Unlock()
+	select {
+	case <-call.done:
+		if call.err != nil {
+			return nil, call.err
+		}
+		return append([]smolvm.Machine(nil), call.ms...), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// runList performs one shared list call. It keeps going when the first caller gives up,
+// because other callers may be waiting for it.
+func (m *Manager) runList(ctx context.Context, call *listCall) {
+	lctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	call.ms, call.err = m.RT.List(lctx)
+	m.listMu.Lock()
+	if m.listCall == call {
+		m.listCall = nil
+	}
+	if call.err == nil && call.gen == m.listGen {
+		m.listData, m.listAt = call.ms, time.Now()
+	}
+	m.listMu.Unlock()
+	close(call.done)
+}
+
+// invalidate drops the cached machine list after a change, and makes callers that arrive
+// from now on start a new list rather than join one that began before the change.
+func (m *Manager) invalidate() {
+	m.listMu.Lock()
+	m.listGen++
+	m.listData = nil
+	m.listCall = nil
+	m.listMu.Unlock()
+}
+
+// changed is called after the Manager started, stopped, paused, resumed, branched or deleted
+// machine: the machine list is stale, and so is any agent connection to it.
+func (m *Manager) changed(machine string) {
+	m.invalidate()
+	if m.Agents != nil && machine != "" {
+		m.Agents.Forget(machine)
+	}
+}
+
 func (m *Manager) find(ctx context.Context, machine string) (*smolvm.Machine, error) {
-	ms, err := m.RT.List(ctx)
+	ms, err := m.machines(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -141,16 +274,20 @@ func (m *Manager) find(ctx context.Context, machine string) (*smolvm.Machine, er
 
 // ensureBranchSource leaves the template running with --branchable.
 func (m *Manager) ensureBranchSource(ctx context.Context, t *smolvm.Machine) error {
-	if t.State == "running" && t.Branchable {
+	if (t.State == "running" && t.Branchable) || m.frozen(t) {
 		return nil
 	}
 	if t.State == "running" {
-		if err := m.RT.Stop(ctx, TemplateName); err != nil {
+		err := m.RT.Stop(ctx, TemplateName)
+		m.changed(TemplateName)
+		if err != nil {
 			return fmt.Errorf("stop template: %w", err)
 		}
 	}
 	m.logf(ctx, "starting template (the first start downloads the base image)")
-	if err := m.RT.Start(ctx, TemplateName, true); err != nil {
+	err := m.RT.Start(ctx, TemplateName, true)
+	m.changed(TemplateName)
+	if err != nil {
 		return fmt.Errorf("start template: %w", err)
 	}
 	return nil
@@ -179,6 +316,7 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 			Name: TemplateName, Image: img, CPUs: 2, MemoryMiB: 2048, OverlayGiB: 8, Net: true,
 			Labels: map[string]string{LabelRole: RoleTemplate},
 		})
+		m.changed(TemplateName)
 		if err != nil {
 			return fmt.Errorf("create template: %w", err)
 		}
@@ -187,10 +325,20 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 	if err := m.ensureBranchSource(ctx, t); err != nil {
 		return err
 	}
-	out, err := m.RT.Exec(ctx, TemplateName, nil, "cat", "/etc/adf-image-version")
-	if err == nil && strings.TrimSpace(string(out)) == image.Version {
-		return nil
+	if m.frozen(t) {
+		return nil // provisioned and warm when it was frozen; see FreezeSource
 	}
+	out, err := m.RT.Exec(ctx, TemplateName, nil, "cat", "/etc/adf-image-version")
+	if err != nil || strings.TrimSpace(string(out)) != image.Version {
+		if err := m.provisionTemplate(ctx); err != nil {
+			return err
+		}
+	}
+	m.prepareGuest(ctx)
+	return nil
+}
+
+func (m *Manager) provisionTemplate(ctx context.Context) error {
 	m.logf(ctx, "installing desktop packages (one time, about 1 to 2 minutes)")
 	steps := []struct {
 		stdin string
@@ -214,11 +362,30 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 	return nil
 }
 
+// prepareGuest runs PrepareGuest on the template. Desktops branched afterwards inherit
+// whatever it installed.
+func (m *Manager) prepareGuest(ctx context.Context) {
+	if m.PrepareGuest == nil {
+		return
+	}
+	exec := func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error) {
+		return m.RT.Exec(ctx, TemplateName, stdin, argv...)
+	}
+	if err := m.PrepareGuest(ctx, exec); err != nil {
+		m.logf(ctx, "could not prepare the template's guest tools (%v); desktops will use the slower exec path", err)
+	}
+}
+
+// frozen reports whether t is a template paused by a freeze-source branch.
+func (m *Manager) frozen(t *smolvm.Machine) bool {
+	return m.FreezeSource && t.State == "paused"
+}
+
 // Desktop is one agent desktop.
 type Desktop struct {
-	Name    string // user-facing name, such as "a"
-	Machine string // runtime machine name, such as "adf-a"
-	State   string // runtime state, such as "running" or "stopped"
+	Name    string `json:"name"`    // user-facing name, such as "a"
+	Machine string `json:"machine"` // runtime machine name, such as "adf-a"
+	State   string `json:"state"`   // runtime state, such as "running" or "stopped"
 }
 
 // WarmTemplate makes sure the template runs as a branch source with its desktop up,
@@ -235,6 +402,9 @@ func (m *Manager) WarmTemplate(ctx context.Context) error {
 	}
 	if err := m.ensureBranchSource(ctx, t); err != nil {
 		return err
+	}
+	if m.frozen(t) {
+		return nil
 	}
 	if _, err := m.RT.Exec(ctx, TemplateName, nil, "desktop-start"); err != nil {
 		return fmt.Errorf("start template desktop: %w", err)
@@ -289,30 +459,48 @@ func (m *Manager) CreateDesktop(ctx context.Context, name string) (Desktop, erro
 	if existing != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
-	if err := m.checkCapacity(ctx); err != nil {
+	release, err := m.reserve(ctx)
+	if err != nil {
 		return Desktop{}, err
 	}
+	defer release()
 	if err := m.WarmTemplate(ctx); err != nil {
 		return Desktop{}, err
 	}
 	err = m.RT.Branch(ctx, smolvm.BranchOpts{
 		From: TemplateName, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop},
+		FreezeSource: m.FreezeSource,
 	})
+	m.changed(machine) // also covers the template, which a freeze-source branch pauses
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)
 	}
+	m.warmAgent(machine)
 	return Desktop{Name: name, Machine: machine, State: "running"}, nil
+}
+
+// warmAgent connects to a new or woken desktop's guest agent in the background, so its
+// first action does not wait for the connection.
+func (m *Manager) warmAgent(machine string) {
+	if m.Agents == nil {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		m.Agents.Get(ctx, machine)
+	}()
 }
 
 // List returns all desktops sorted by name.
 func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
-	ms, err := m.RT.List(ctx)
+	ms, err := m.machines(ctx)
 	if err != nil {
 		return nil, err
 	}
 	var out []Desktop
 	for _, mc := range ms {
-		if mc.Labels[LabelRole] != RoleDesktop || !strings.HasPrefix(mc.Name, DesktopPrefix) {
+		if !isDesktop(mc) {
 			continue
 		}
 		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State})
@@ -341,7 +529,9 @@ func (m *Manager) Stop(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
-	return m.RT.Stop(ctx, mc.Name)
+	err = m.RT.Stop(ctx, mc.Name)
+	m.changed(mc.Name)
+	return err
 }
 
 // Start makes a desktop usable again. A paused desktop resumes exactly where it was. A
@@ -355,20 +545,32 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	switch mc.State {
 	case "running":
 	case "paused":
-		if err := m.checkCapacity(ctx); err != nil {
+		release, err := m.reserve(ctx)
+		if err != nil {
 			return err
 		}
 		m.logf(ctx, "resuming desktop %q", name)
-		if err := m.RT.Resume(ctx, mc.Name); err != nil {
+		err = m.RT.Resume(ctx, mc.Name)
+		m.changed(mc.Name)
+		release()
+		if err != nil {
 			return fmt.Errorf("resume %q: %w", name, err)
 		}
-		return m.waitDesktopReady(ctx, mc.Name)
+		if err := m.waitDesktopReady(ctx, mc.Name); err != nil {
+			return err
+		}
+		m.warmAgent(mc.Name)
+		return nil
 	default:
-		if err := m.checkCapacity(ctx); err != nil {
+		release, err := m.reserve(ctx)
+		if err != nil {
 			return err
 		}
 		m.logf(ctx, "starting desktop %q", name)
-		if err := m.RT.Start(ctx, mc.Name, false); err != nil {
+		err = m.RT.Start(ctx, mc.Name, false)
+		m.changed(mc.Name)
+		release()
+		if err != nil {
 			return fmt.Errorf("start %q: %w", name, err)
 		}
 	}
@@ -376,7 +578,11 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	if _, err := m.RT.Exec(ctx, mc.Name, nil, "desktop-start"); err != nil {
 		return fmt.Errorf("start desktop session in %q: %w", name, err)
 	}
-	return m.waitDesktopReady(ctx, mc.Name)
+	if err := m.waitDesktopReady(ctx, mc.Name); err != nil {
+		return err
+	}
+	m.warmAgent(mc.Name)
+	return nil
 }
 
 // Sleep frees a running desktop's memory: it pauses the desktop where pausing works, and
@@ -397,7 +603,11 @@ func (m *Manager) Pause(ctx context.Context, name string) error {
 	if mc.State != "running" {
 		return nil
 	}
-	return m.RT.Pause(ctx, mc.Name)
+	// Close the agent first: a connection held across a pause would hang until it timed out.
+	m.changed(mc.Name)
+	err = m.RT.Pause(ctx, mc.Name)
+	m.changed(mc.Name)
+	return err
 }
 
 // Delete stops a desktop if it runs and removes it.
@@ -406,12 +616,17 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	m.changed(mc.Name)
 	if mc.State == "running" {
-		if err := m.RT.Stop(ctx, mc.Name); err != nil {
+		err := m.RT.Stop(ctx, mc.Name)
+		m.changed(mc.Name)
+		if err != nil {
 			return fmt.Errorf("stop %q: %w", name, err)
 		}
 	}
-	return m.RT.Delete(ctx, mc.Name, false)
+	err = m.RT.Delete(ctx, mc.Name, false)
+	m.changed(mc.Name)
+	return err
 }
 
 // Exec runs argv inside a desktop and returns its stdout.
@@ -419,9 +634,52 @@ func (m *Manager) Exec(ctx context.Context, name string, argv ...string) ([]byte
 	return m.ExecStdin(ctx, name, nil, argv...)
 }
 
-// ExecStdin runs argv inside a desktop with stdin as its input and returns its stdout.
+// ExecStdin runs argv inside a desktop with stdin as its input and returns its stdout. It
+// goes through the desktop's guest agent when one is connected.
 func (m *Manager) ExecStdin(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error) {
-	return m.RT.Exec(ctx, DesktopPrefix+name, stdin, argv...)
+	return m.guestExec(ctx, DesktopPrefix+name, stdin, argv...)
+}
+
+// agent returns the connected guest agent for machine, or nil.
+func (m *Manager) agent(ctx context.Context, machine string) Agent {
+	if m.Agents == nil {
+		return nil
+	}
+	return m.Agents.Get(ctx, machine)
+}
+
+// guestExec runs argv in machine through its guest agent when there is one, and through
+// the runtime otherwise or when the request never reached the agent.
+func (m *Manager) guestExec(ctx context.Context, machine string, stdin io.Reader, argv ...string) ([]byte, error) {
+	a := m.agent(ctx, machine)
+	if a == nil {
+		return m.RT.Exec(ctx, machine, stdin, argv...)
+	}
+	var input []byte
+	if stdin != nil {
+		// Read it once, so a fallback can send it again.
+		b, err := io.ReadAll(stdin)
+		if err != nil {
+			return nil, err
+		}
+		input = b
+	}
+	reader := func() io.Reader {
+		if stdin == nil {
+			return nil
+		}
+		return bytes.NewReader(input)
+	}
+	out, err := a.Exec(ctx, reader(), argv...)
+	if !errors.Is(err, agentproto.ErrTransport) {
+		return out, err
+	}
+	m.Agents.Forget(machine)
+	if !errors.Is(err, agentproto.ErrNotSent) {
+		// The command may have run; running it again could repeat a click or a purchase.
+		return out, err
+	}
+	return m.RT.Exec(ctx, machine, reader(), argv...)
 }
 
 // Computer returns the computer-use actions for a desktop. An action on a stopped desktop
@@ -429,7 +687,7 @@ func (m *Manager) ExecStdin(ctx context.Context, name string, stdin io.Reader, a
 func (m *Manager) Computer(name string) *computer.Computer {
 	machine := DesktopPrefix + name
 	exec := func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error) {
-		out, err := m.RT.Exec(ctx, machine, stdin, argv...)
+		out, err := m.guestExec(ctx, machine, stdin, argv...)
 		if err == nil || stdin != nil || !m.isAsleep(ctx, machine, err) {
 			return out, err
 		}
@@ -437,9 +695,19 @@ func (m *Manager) Computer(name string) *computer.Computer {
 		if serr := m.Start(ctx, name); serr != nil {
 			return out, fmt.Errorf("%w (starting the stopped desktop also failed: %v)", err, serr)
 		}
-		return m.RT.Exec(ctx, machine, stdin, argv...)
+		return m.guestExec(ctx, machine, stdin, argv...)
 	}
-	return computer.New(exec, computer.Screen{Display: image.Display, Width: image.Width, Height: image.Height})
+	c := computer.New(exec, computer.Screen{Display: image.Display, Width: image.Width, Height: image.Height})
+	if m.Agents != nil {
+		c.Capture = func(ctx context.Context, format string, quality int) ([]byte, error) {
+			a := m.agent(ctx, machine)
+			if a == nil {
+				return nil, computer.ErrNoCapture
+			}
+			return a.Capture(ctx, format, quality)
+		}
+	}
+	return c
 }
 
 // Stats returns a running desktop's CPU and memory use, as seen inside the guest.
@@ -448,6 +716,29 @@ func (m *Manager) Stats(ctx context.Context, name string) (smolvm.Stats, error) 
 		return smolvm.Stats{}, err
 	}
 	return m.RT.Stats(ctx, DesktopPrefix+name)
+}
+
+// Usage returns a running desktop's CPU and memory use in one call to its guest agent, or
+// from the runtime's stats and the guest's /proc/meminfo when no agent is connected.
+func (m *Manager) Usage(ctx context.Context, name string) (Usage, error) {
+	if err := ValidateName(name); err != nil {
+		return Usage{}, err
+	}
+	if a := m.agent(ctx, DesktopPrefix+name); a != nil {
+		if u, err := a.Stats(ctx); err == nil {
+			return u, nil
+		}
+	}
+	st, err := m.RT.Stats(ctx, DesktopPrefix+name)
+	if err != nil {
+		return Usage{}, err
+	}
+	u := Usage{CPUPercent: st.CPUPercent, MemUsedBytes: st.Memory.UsedBytes, MemTotalBytes: st.Memory.TotalBytes}
+	// smolvm counts ballooned memory as used; the guest's own figures leave it out.
+	if mem, err := m.Memory(ctx, name); err == nil {
+		u.MemUsedBytes, u.MemTotalBytes = mem.UsedBytes, mem.TotalBytes
+	}
+	return u, nil
 }
 
 // TemplateState returns the template's runtime state, or "missing" before the first build.
@@ -514,6 +805,7 @@ func (m *Manager) isAsleep(ctx context.Context, machine string, err error) bool 
 	if !errors.As(err, &se) || smolvm.IsNotFound(err) {
 		return false
 	}
+	m.invalidate() // the machine's state is in question, so look afresh
 	mc, ferr := m.find(ctx, machine)
 	return ferr == nil && mc != nil && mc.State != "running"
 }
@@ -522,21 +814,42 @@ func isDesktop(mc smolvm.Machine) bool {
 	return mc.Labels[LabelRole] == RoleDesktop && strings.HasPrefix(mc.Name, DesktopPrefix)
 }
 
-// checkCapacity refuses a new or waking desktop that would overload the host.
-func (m *Manager) checkCapacity(ctx context.Context) error {
+// reserve admits one more running desktop, or refuses with ErrNoCapacity. The caller must
+// call release once the desktop runs (or failed to start): from then on the machine list
+// and the host's memory figures account for it.
+func (m *Manager) reserve(ctx context.Context) (release func(), err error) {
+	m.admitMu.Lock()
+	defer m.admitMu.Unlock()
+	if err := m.checkCapacity(ctx, m.reserved); err != nil {
+		return nil, err
+	}
+	m.reserved++
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			m.admitMu.Lock()
+			m.reserved--
+			m.admitMu.Unlock()
+		})
+	}, nil
+}
+
+// checkCapacity refuses a new or waking desktop that would overload the host, counting
+// pending desktops that were admitted but do not run yet.
+func (m *Manager) checkCapacity(ctx context.Context, pending int) error {
 	if m.Limits.MaxRunning > 0 {
-		ms, err := m.RT.List(ctx)
+		ms, err := m.machines(ctx)
 		if err != nil {
 			return err
 		}
-		running := 0
+		running := pending
 		for _, mc := range ms {
 			if isDesktop(mc) && mc.State == "running" {
 				running++
 			}
 		}
 		if running >= m.Limits.MaxRunning {
-			return fmt.Errorf("%w: %d desktops are running and the limit is %d; stop, pause or delete one you no longer need, or raise ADF_MAX_DESKTOPS",
+			return fmt.Errorf("%w: %d desktops are running or starting and the limit is %d; stop, pause or delete one you no longer need, or raise ADF_MAX_DESKTOPS",
 				ErrNoCapacity, running, m.Limits.MaxRunning)
 		}
 	}
@@ -547,9 +860,10 @@ func (m *Manager) checkCapacity(ctx context.Context) error {
 	if err != nil {
 		return nil // a failed probe must not block work
 	}
-	if hs.AvailableMemBytes < m.Limits.ReserveBytes+m.Limits.DesktopBytes {
+	avail := hs.AvailableMemBytes - int64(pending)*m.Limits.DesktopBytes
+	if avail < m.Limits.ReserveBytes+m.Limits.DesktopBytes {
 		return fmt.Errorf("%w: %s of memory is available and %s stays reserved for the computer itself, so another desktop (about %s) would overload it; stop or delete desktops you no longer need (list_desktops shows them)",
-			ErrNoCapacity, HumanBytes(hs.AvailableMemBytes), HumanBytes(m.Limits.ReserveBytes), HumanBytes(m.Limits.DesktopBytes))
+			ErrNoCapacity, HumanBytes(max(avail, 0)), HumanBytes(m.Limits.ReserveBytes), HumanBytes(m.Limits.DesktopBytes))
 	}
 	return nil
 }
@@ -575,7 +889,7 @@ type Capacity struct {
 
 // Capacity reports host memory and CPU, desktops by state, and how many more fit now.
 func (m *Manager) Capacity(ctx context.Context) (Capacity, error) {
-	ms, err := m.RT.List(ctx)
+	ms, err := m.machines(ctx)
 	if err != nil {
 		return Capacity{}, err
 	}
@@ -593,18 +907,21 @@ func (m *Manager) Capacity(ctx context.Context) (Capacity, error) {
 			c.Stopped++
 		}
 	}
+	m.admitMu.Lock()
+	pending := m.reserved
+	m.admitMu.Unlock()
 	if m.Host != nil {
 		if hs, err := m.Host(); err == nil {
 			c.Host, c.HostKnown = hs, true
 			fit := int64(0)
 			if m.Limits.DesktopBytes > 0 {
-				fit = (hs.AvailableMemBytes - m.Limits.ReserveBytes) / m.Limits.DesktopBytes
+				fit = (hs.AvailableMemBytes-m.Limits.ReserveBytes)/m.Limits.DesktopBytes - int64(pending)
 			}
 			c.MoreThatFit = int(max(fit, 0))
 		}
 	}
 	if m.Limits.MaxRunning > 0 {
-		room := max(m.Limits.MaxRunning-c.Running, 0)
+		room := max(m.Limits.MaxRunning-c.Running-pending, 0)
 		if c.MoreThatFit < 0 || room < c.MoreThatFit {
 			c.MoreThatFit = room
 		}
@@ -618,7 +935,7 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 	if m.PauseUnsupported != "" {
 		return nil, nil
 	}
-	ms, err := m.RT.List(ctx)
+	ms, err := m.machines(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -639,7 +956,10 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 			continue
 		}
 		m.logf(ctx, "pausing idle desktop %q (no activity for %s)", name, now.Sub(last).Round(time.Minute))
-		if err := m.RT.Pause(ctx, mc.Name); err != nil {
+		m.changed(mc.Name)
+		err := m.RT.Pause(ctx, mc.Name)
+		m.changed(mc.Name)
+		if err != nil {
 			m.logf(ctx, "could not pause %q: %v", name, err)
 			continue
 		}

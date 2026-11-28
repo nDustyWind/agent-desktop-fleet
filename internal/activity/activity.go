@@ -44,14 +44,27 @@ const DefaultMaxSize = 8 << 20
 // maxRead caps how much of the file a single read looks at.
 const maxRead = 4 << 20
 
-// DefaultPath returns the shared log location: ~/Library/Application Support/adf/activity.jsonl
-// on macOS and ~/.config/adf/activity.jsonl on Linux.
-func DefaultPath() (string, error) {
+// Dir returns adf's per-user folder: ADF_HOME when set, otherwise "adf" in the user
+// config folder (%AppData%df on Windows, ~/Library/Application Support/adf on macOS,
+// ~/.config/adf on Linux).
+func Dir() (string, error) {
+	if h := os.Getenv("ADF_HOME"); h != "" {
+		return h, nil
+	}
 	dir, err := os.UserConfigDir()
 	if err != nil {
 		return "", err
 	}
-	return filepath.Join(dir, "adf", "activity.jsonl"), nil
+	return filepath.Join(dir, "adf"), nil
+}
+
+// DefaultPath returns the shared log location, activity.jsonl in Dir.
+func DefaultPath() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "activity.jsonl"), nil
 }
 
 // Log appends events to a JSON-lines file. It is safe for concurrent use, and separate

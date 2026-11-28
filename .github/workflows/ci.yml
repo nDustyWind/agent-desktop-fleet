@@ -18,6 +18,8 @@ jobs:
           go-version-file: go.mod
       - name: Formatting
         run: test -z "$(gofmt -l .)" || (gofmt -l . && exit 1)
+      - name: Guest agent (embedded in adf)
+        run: sh scripts/build-agent.sh
       - name: Vet (linux, darwin, windows)
         run: |
           go vet ./...
@@ -29,6 +31,23 @@ jobs:
         run: node --check internal/console/web/app.js
       - name: Build every release target
         run: |
-          for target in darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
+          for target in windows/amd64 darwin/arm64 darwin/amd64 linux/amd64 linux/arm64; do
             GOOS=${target%/*} GOARCH=${target#*/} go build -o /dev/null ./cmd/adf
           done
+
+  # Windows is the primary host. GitHub's Windows runners cannot run VMs, so this covers
+  # everything except the smolvm integration tests.
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Guest agent (embedded in adf)
+        shell: bash
+        run: sh scripts/build-agent.sh
+      - name: Unit tests
+        run: go test ./...
+      - name: Build
+        run: go build -o adf.exe ./cmd/adf

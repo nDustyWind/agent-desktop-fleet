@@ -12,12 +12,34 @@ use them over MCP, and watch every one of them live. adf is infrastructure only:
 lifecycle, computer-use tools and a console. Bring your own agent.
 
 Each desktop is a [smolvm](https://github.com/smol-machines/smolvm) microVM running Xvfb, openbox
-and Firefox at 1280x800. Desktops are copies of a running template, so they start in about a
-second and share its memory until they change it.
+and Firefox at 1280x800. Desktops are copies of a template, so they start in about a second and
+share its memory until they change it. One background daemon owns the fleet, and a small agent
+inside each desktop takes screenshots and runs input without starting a new process on your
+computer for every action. See [docs/architecture.md](docs/architecture.md).
 
-Status: early development. Tested on macOS (Apple silicon) and Linux (KVM).
+Status: early development. Windows 10 and 11 (x64) is the primary platform; macOS (Apple
+silicon) and Linux (KVM) are supported too.
 
 ## Install
+
+**Windows 10 or 11 (x64)**, in PowerShell:
+
+```powershell
+irm https://raw.githubusercontent.com/CodeGeek04/agent-desktop-fleet/main/install.ps1 | iex
+```
+
+The script installs `adf.exe` and smolvm to `%LOCALAPPDATA%\Programs\adf` (it checks the published
+SHA-256), adds them to your PATH and runs `adf doctor`. No administrator rights are needed, except
+once to turn on the Windows Hypervisor Platform, which smolvm runs on, if it is off:
+
+```powershell
+Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform   # administrator PowerShell, then restart
+```
+
+On Windows, smolvm cannot keep a branch source running, so desktops are branched from a frozen
+(paused) template; adf does this for you (`ADF_FREEZE_SOURCE`).
+
+**macOS and Linux:**
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/CodeGeek04/agent-desktop-fleet/main/install.sh | sh
@@ -31,8 +53,8 @@ brew tap CodeGeek04/adf https://github.com/CodeGeek04/agent-desktop-fleet
 brew install CodeGeek04/adf/adf
 ```
 
-Supported: Apple silicon Macs, and Linux on x86_64 or arm64 with KVM (bare metal, or a cloud VM
-with nested virtualization). The binaries are not notarized; installs through the script or
+Supported: Windows 10 and 11 on x64 with the Windows Hypervisor Platform, Apple silicon Macs, and
+Linux on x86_64 or arm64 with KVM (bare metal, or a cloud VM with nested virtualization). The binaries are not notarized; installs through the script or
 Homebrew are not quarantined, but if you download an archive in a browser, clear the quarantine
 flag with `xattr -d com.apple.quarantine adf`.
 
@@ -90,11 +112,30 @@ Without the skill, agents still get short guidance from the server's own MCP ins
 `start_desktop`, `pause_desktop`, `fleet_status`, `screenshot`, `click`, `move_mouse`, `drag`,
 `scroll`, `type_text`, `press_key`, `cursor_position` and `run_command`. Actions return a
 screenshot of the result by default, and an action on a paused or stopped desktop wakes it.
-Remote clients can use streamable HTTP with a bearer token:
+
+Every `adf mcp` is a thin client of the adf daemon, which the first adf command starts in the
+background. The daemon also serves the same tools over streamable HTTP at
+`http://127.0.0.1:7400/mcp`; `adf daemon status` prints the bearer token. For a separate endpoint
+with a token you choose:
 
 ```sh
-ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7400   # endpoint: http://127.0.0.1:7400/mcp
+ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7401   # endpoint: http://127.0.0.1:7401/mcp
 ```
+
+## The daemon
+
+```sh
+adf daemon status   # address, token location, console link, guest agent connections
+adf daemon stop     # desktops keep running; the next adf command starts the daemon again
+adf daemon run      # run it in the foreground instead, with logs on the terminal
+```
+
+One daemon per user owns every desktop: capacity checks, the machine list and the connection to
+each desktop's guest agent live there, so ten agents creating desktops at once cannot overshoot
+your limits. It listens on 127.0.0.1 only; its address and token are in `daemon.json` in adf's
+folder (`%AppData%\adf` on Windows), readable only by you. A daemon started in the background
+logs to `daemon.log` there. Set `ADF_DAEMON=off` to run everything in-process as before. The
+HTTP API is described in [docs/architecture.md](docs/architecture.md).
 
 ## Watch and take over: the console
 
@@ -106,8 +147,8 @@ Opens a local page with every desktop live, its CPU and memory, and the latest a
 desktop's border turns amber while an agent acts on it. Click a desktop to watch it closely,
 follow its activity feed, or press "Take control" to use your own mouse and keyboard on it.
 Agent actions from every `adf mcp` process (for example, each Claude Code session) show up as
-they happen. The page is served on 127.0.0.1 only, and the link it prints carries a one-time
-token.
+they happen. The daemon serves the page on 127.0.0.1 only, and the link `adf console` prints
+carries a token that opens the console but not the rest of the API.
 
 ## Coming from Cua Cloud
 
@@ -190,12 +231,22 @@ resumes them. A new or waking desktop is refused, with advice, when it would lea
 short of memory.
 
 On Linux (an AWS c8i.4xlarge with nested virtualization) desktops share even more memory, about
-72 MB of host memory each. smolvm 1.37 cannot resume a paused desktop on Linux yet
-([smolvm#2477](https://github.com/smol-machines/smolvm/issues/2477)), so there pausing stops the
-desktop instead (files kept, windows closed) and idle desktops keep running.
+72 MB of host memory each. smolvm 1.37.7 cannot resume a paused desktop on Linux
+([smolvm#2477](https://github.com/smol-machines/smolvm/issues/2477), fixed upstream after
+1.37.7), so there pausing stops the desktop instead (files kept, windows closed) and idle
+desktops keep running; set `ADF_PAUSE=1` with a smolvm that has the fix.
+
+On Windows the defaults keep 2 GB free for Windows itself. On a PC with 8 GB of memory and a
+browser open that can leave no room at all; lower `ADF_RESERVE_MB` if you know you have headroom.
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `ADF_DAEMON` | on | `off` runs every command in-process, without the daemon |
+| `ADF_DAEMON_ADDR` | 127.0.0.1:7400 | where the daemon serves its API, MCP and the console |
+| `ADF_DAEMON_TOKEN` | random | the daemon's API token, if you want a fixed one |
+| `ADF_HOME` | per-user folder | adf's folder for the daemon state and activity log (separate fleets, tests) |
+| `ADF_AGENT` | on | `off` drives desktops with one runtime exec per action instead of the guest agent |
+| `ADF_FREEZE_SOURCE` | `1` on Windows | branch desktops from a paused template; `0` or `1` overrides |
 | `ADF_RESERVE_MB` | 2048 | memory always kept free for the computer itself |
 | `ADF_DESKTOP_MB` | 512 | memory budgeted per desktop |
 | `ADF_MAX_DESKTOPS` | none | hard cap on running desktops |
@@ -205,21 +256,27 @@ desktop instead (files kept, windows closed) and idle desktops keep running.
 
 ## Build from source
 
-Requires Go 1.25 and smolvm 1.37 or newer.
+Requires Go 1.25 and smolvm 1.37 or newer. On Windows, run the scripts from Git Bash.
 
 ```sh
-go build -o bin/adf ./cmd/adf
+sh scripts/build-agent.sh                                          # the guest agent adf embeds (optional)
+go build -o bin/adf ./cmd/adf                                      # bin/adf.exe on Windows
 go test ./...                                                      # unit tests
-go test -tags integration -timeout 20m ./tests/integration/ -v    # needs smolvm and KVM or Apple silicon
+go test -tags integration -timeout 20m ./tests/integration/ -v    # needs smolvm and a hypervisor
 ```
+
+Without `scripts/build-agent.sh`, adf still works, but desktops use one runtime exec per action
+instead of the guest agent. The repository keeps LF line endings on every platform
+(`.gitattributes`), because the embedded shell scripts run inside Linux guests.
 
 Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formula/adf.rb`. Push an
 `image-vN` tag (matching `image.Version`) to publish the prebuilt desktop image.
 
 ## Repository layout
 
-- `cmd/adf`, `internal/`: the `adf` CLI, MCP server, web console and Cua-compatible server
-- `install.sh`, `scripts/`, `Formula/`: installer, release build and Homebrew formula
+- `cmd/adf`, `internal/`: the `adf` CLI, daemon, API, MCP server, web console and Cua-compatible server
+- `cmd/adf-agent`, `internal/agent`, `internal/agentproto`, `internal/agentclient`: the guest agent and its protocol
+- `install.ps1`, `install.sh`, `scripts/`, `Formula/`: installers, release build and Homebrew formula
 - `skills/`: the adf skill (`adf skill install` embeds it); `plugin/`, `.claude-plugin/`: the Claude Code plugin
 - `docs/superpowers/plans/`: implementation plans
 - `reports/`, `research_notes/`, `spike/`: research and the runtime evaluation behind the design

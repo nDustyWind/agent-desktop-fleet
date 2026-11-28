@@ -36,7 +36,7 @@ const (
 // desk is the desktop a command runs on.
 type desk struct {
 	name string
-	c    *computer.Computer
+	c    computer.Actions
 	exec func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error)
 }
 

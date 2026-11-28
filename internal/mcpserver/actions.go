@@ -97,7 +97,7 @@ func (t *tools) addActions(s *mcp.Server) {
 }
 
 // act validates the desktop, runs do, and returns a note plus an optional screenshot.
-func (t *tools) act(ctx context.Context, desktop string, shot *bool, note string, do func(c *computer.Computer) error) (*mcp.CallToolResult, any, error) {
+func (t *tools) act(ctx context.Context, desktop string, shot *bool, note string, do func(c computer.Actions) error) (*mcp.CallToolResult, any, error) {
 	c, err := t.computer(desktop)
 	if err != nil {
 		return nil, nil, err
@@ -119,7 +119,7 @@ func (t *tools) screenshot(ctx context.Context, _ *mcp.CallToolRequest, in scree
 
 func (t *tools) click(ctx context.Context, _ *mcp.CallToolRequest, in clickIn) (*mcp.CallToolResult, any, error) {
 	b := computer.Button(in.Button)
-	return t.act(ctx, in.Desktop, in.Screenshot, fmt.Sprintf("clicked at (%d, %d)", in.X, in.Y), func(c *computer.Computer) error {
+	return t.act(ctx, in.Desktop, in.Screenshot, fmt.Sprintf("clicked at (%d, %d)", in.X, in.Y), func(c computer.Actions) error {
 		if in.Double {
 			return c.DoubleClick(ctx, in.X, in.Y, b)
 		}
@@ -128,14 +128,14 @@ func (t *tools) click(ctx context.Context, _ *mcp.CallToolRequest, in clickIn) (
 }
 
 func (t *tools) moveMouse(ctx context.Context, _ *mcp.CallToolRequest, in pointIn) (*mcp.CallToolResult, any, error) {
-	return t.act(ctx, in.Desktop, in.Screenshot, fmt.Sprintf("moved pointer to (%d, %d)", in.X, in.Y), func(c *computer.Computer) error {
+	return t.act(ctx, in.Desktop, in.Screenshot, fmt.Sprintf("moved pointer to (%d, %d)", in.X, in.Y), func(c computer.Actions) error {
 		return c.Move(ctx, in.X, in.Y)
 	})
 }
 
 func (t *tools) drag(ctx context.Context, _ *mcp.CallToolRequest, in dragIn) (*mcp.CallToolResult, any, error) {
 	note := fmt.Sprintf("dragged from (%d, %d) to (%d, %d)", in.FromX, in.FromY, in.ToX, in.ToY)
-	return t.act(ctx, in.Desktop, in.Screenshot, note, func(c *computer.Computer) error {
+	return t.act(ctx, in.Desktop, in.Screenshot, note, func(c computer.Actions) error {
 		return c.Drag(ctx, in.FromX, in.FromY, in.ToX, in.ToY)
 	})
 }
@@ -143,19 +143,19 @@ func (t *tools) drag(ctx context.Context, _ *mcp.CallToolRequest, in dragIn) (*m
 func (t *tools) scroll(ctx context.Context, _ *mcp.CallToolRequest, in scrollIn) (*mcp.CallToolResult, any, error) {
 	dir, amount := scrollDefaults(in)
 	note := fmt.Sprintf("scrolled %s %d at (%d, %d)", dir, amount, in.X, in.Y)
-	return t.act(ctx, in.Desktop, in.Screenshot, note, func(c *computer.Computer) error {
+	return t.act(ctx, in.Desktop, in.Screenshot, note, func(c computer.Actions) error {
 		return c.Scroll(ctx, in.X, in.Y, dir, amount)
 	})
 }
 
 func (t *tools) typeText(ctx context.Context, _ *mcp.CallToolRequest, in typeIn) (*mcp.CallToolResult, any, error) {
-	return t.act(ctx, in.Desktop, in.Screenshot, fmt.Sprintf("typed %d characters", len([]rune(in.Text))), func(c *computer.Computer) error {
+	return t.act(ctx, in.Desktop, in.Screenshot, fmt.Sprintf("typed %d characters", len([]rune(in.Text))), func(c computer.Actions) error {
 		return c.Type(ctx, in.Text)
 	})
 }
 
 func (t *tools) pressKey(ctx context.Context, _ *mcp.CallToolRequest, in keyIn) (*mcp.CallToolResult, any, error) {
-	return t.act(ctx, in.Desktop, in.Screenshot, "pressed "+in.Keys, func(c *computer.Computer) error {
+	return t.act(ctx, in.Desktop, in.Screenshot, "pressed "+in.Keys, func(c computer.Actions) error {
 		return c.Key(ctx, in.Keys)
 	})
 }

@@ -27,7 +27,16 @@ func TestMCPOverStdio(t *testing.T) {
 		t.Fatalf("build: %v\n%s", err, out)
 	}
 
+	// `adf mcp` starts a daemon in the background; give it its own folder and port, and stop
+	// it when the test ends, so the test leaves nothing running.
+	env := append(os.Environ(), "ADF_HOME="+t.TempDir(), "ADF_DAEMON_ADDR=127.0.0.1:0")
+	t.Cleanup(func() {
+		stop := exec.Command(bin, "daemon", "stop")
+		stop.Env = env
+		_ = stop.Run()
+	})
 	cmd := exec.Command(bin, "mcp")
+	cmd.Env = env
 	cmd.Stderr = os.Stderr
 	client := mcp.NewClient(&mcp.Implementation{Name: "it", Version: "0"}, nil)
 	cs, err := client.Connect(ctx, &mcp.CommandTransport{Command: cmd}, nil)

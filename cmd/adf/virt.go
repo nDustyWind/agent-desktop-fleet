@@ -12,6 +12,8 @@ import (
 // checkVirtualization reports whether this host can run hardware-accelerated VMs.
 func checkVirtualization() error {
 	switch runtime.GOOS {
+	case "windows":
+		return checkWindowsHypervisor()
 	case "darwin":
 		out, err := exec.Command("sysctl", "-n", "kern.hv_support").Output()
 		if err != nil {

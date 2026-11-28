@@ -7,3 +7,6 @@
 bin/
 /adf
 dist/
+
+# Guest agent builds embedded by internal/agentbin (scripts/build-agent.sh)
+internal/agentbin/payload/*.gz

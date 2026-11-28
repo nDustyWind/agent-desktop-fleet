@@ -18,6 +18,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -38,7 +39,7 @@ type Options struct {
 
 // Server is the console backend.
 type Server struct {
-	fleet  *fleet.Manager
+	fleet  service.Fleet
 	opts   Options
 	frames frameCache
 
@@ -66,7 +67,7 @@ type desktopJSON struct {
 }
 
 // New returns a console for f.
-func New(f *fleet.Manager, opts Options) *Server {
+func New(f service.Fleet, opts Options) *Server {
 	if opts.FrameMaxAge == 0 {
 		opts.FrameMaxAge = 100 * time.Millisecond
 	}
@@ -162,15 +163,13 @@ func (s *Server) refreshStats(ctx context.Context) int {
 			defer wg.Done()
 			sem <- struct{}{}
 			defer func() { <-sem }()
-			st, err := s.fleet.Stats(ctx, name)
+			// One call to the desktop's guest agent, or the runtime's stats plus the guest's
+			// meminfo when no agent is connected.
+			u, err := s.fleet.Usage(ctx, name)
 			if err != nil {
 				return
 			}
-			ds := desktopStats{CPUPercent: st.CPUPercent, MemUsedBytes: st.Memory.UsedBytes, MemTotalBytes: st.Memory.TotalBytes}
-			// smolvm counts ballooned memory as used; the guest's own figures leave it out.
-			if mem, err := s.fleet.Memory(ctx, name); err == nil {
-				ds.MemUsedBytes, ds.MemTotalBytes = mem.UsedBytes, mem.TotalBytes
-			}
+			ds := desktopStats{CPUPercent: u.CPUPercent, MemUsedBytes: u.MemUsedBytes, MemTotalBytes: u.MemTotalBytes}
 			mu.Lock()
 			fresh[name] = ds
 			mu.Unlock()
@@ -235,7 +234,7 @@ func (s *Server) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"capacity":           capacity,
 		"idle_pause_seconds": int(s.opts.IdlePause.Seconds()),
 		"adf_path":           s.opts.AdfPath,
-		"pause_unsupported":  s.fleet.PauseUnsupported,
+		"pause_unsupported":  s.fleet.PauseUnsupported(),
 	})
 }
 
@@ -451,5 +450,5 @@ func (s *Server) handlePause(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]string{"result": how, "reason": s.fleet.PauseUnsupported})
+	writeJSON(w, http.StatusOK, map[string]string{"result": how, "reason": s.fleet.PauseUnsupported()})
 }

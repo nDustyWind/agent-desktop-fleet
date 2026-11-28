@@ -13,6 +13,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -27,7 +28,7 @@ type Options struct {
 const DefaultSettle = 500 * time.Millisecond
 
 type tools struct {
-	fleet *fleet.Manager
+	fleet service.Fleet
 	opts  Options
 
 	mu      sync.Mutex
@@ -35,7 +36,7 @@ type tools struct {
 }
 
 // New returns an MCP server whose tools manage and drive desktops through f.
-func New(f *fleet.Manager, opts Options) *mcp.Server {
+func New(f service.Fleet, opts Options) *mcp.Server {
 	server := mcp.NewServer(&mcp.Implementation{
 		Name:    "adf",
 		Title:   "Agent desktop fleet",
@@ -60,7 +61,7 @@ func instructions() string {
 		"Give each independent part of a task its own desktop, and if you can run subagents in parallel, "+
 		"run one per desktop, each told its desktop name and to use only that desktop.\n"+
 		"For logins, captchas, payments or anything irreversible, ask the user to take over in the adf console "+
-		"(adf console, at http://127.0.0.1:7300 by default) and wait for them with screenshot wait_seconds.\n"+
+		"(the user runs adf console to open it; it is served at http://127.0.0.1:7400 by default) and wait for them with screenshot wait_seconds.\n"+
 		"When the task is done, delete the desktops you created unless the user wants to keep them. "+
 		"Never delete desktops you did not create unless the user asks.",
 		image.Width, image.Height)
@@ -83,7 +84,7 @@ func (t *tools) ensureTemplate(ctx context.Context) error {
 }
 
 // computer returns the actions for a validated desktop name.
-func (t *tools) computer(name string) (*computer.Computer, error) {
+func (t *tools) computer(name string) (computer.Actions, error) {
 	if err := fleet.ValidateName(name); err != nil {
 		return nil, err
 	}

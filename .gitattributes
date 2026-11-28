@@ -1,0 +1,8 @@
+# Keep LF everywhere, including Windows checkouts: the shell scripts and the skill are
+# embedded into adf and run or parsed inside Linux guests, where a CR breaks them, and
+# gofmt expects LF.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.png binary
+*.woff2 binary
+*.gz binary

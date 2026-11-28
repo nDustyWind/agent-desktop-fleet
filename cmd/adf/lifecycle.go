@@ -52,10 +52,11 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				return err
 			}
 			start := time.Now()
-			if err := a.fleet.EnsureTemplate(cmd.Context()); err != nil {
+			ctx := a.progress(cmd.Context(), cmd.ErrOrStderr())
+			if err := a.fleet.EnsureTemplate(ctx); err != nil {
 				return err
 			}
-			if err := a.fleet.WarmTemplate(cmd.Context()); err != nil {
+			if err := a.fleet.WarmTemplate(ctx); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "template ready in %s; create desktops with 'adf create NAME'\n",
@@ -74,7 +75,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			}
 			for _, name := range args {
 				start := time.Now()
-				if _, err := a.fleet.CreateDesktop(cmd.Context(), name); err != nil {
+				if _, err := a.fleet.CreateDesktop(a.progress(cmd.Context(), cmd.ErrOrStderr()), name); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "created %s in %s\n", name, time.Since(start).Round(10*time.Millisecond))
@@ -132,7 +133,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			}
 			for _, name := range args {
 				begin := time.Now()
-				if err := a.fleet.Start(cmd.Context(), name); err != nil {
+				if err := a.fleet.Start(a.progress(cmd.Context(), cmd.ErrOrStderr()), name); err != nil {
 					return err
 				}
 				fmt.Fprintf(cmd.OutOrStdout(), "started %s in %s\n", name, time.Since(begin).Round(10*time.Millisecond))
@@ -155,7 +156,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 					return err
 				}
 				if how == "stopped" {
-					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (pausing is not available here: %s)\n", name, a.fleet.PauseUnsupported)
+					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (pausing is not available here: %s)\n", name, a.fleet.PauseUnsupported())
 					continue
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "paused", name)
@@ -191,8 +192,8 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			if c.MoreThatFit >= 0 {
 				fmt.Fprintf(out, "Room for about %d more desktops\n", c.MoreThatFit)
 			}
-			if a.fleet.PauseUnsupported != "" {
-				fmt.Fprintf(out, "Pausing is not available here (%s), so idle desktops keep running\n", a.fleet.PauseUnsupported)
+			if a.fleet.PauseUnsupported() != "" {
+				fmt.Fprintf(out, "Pausing is not available here (%s), so idle desktops keep running\n", a.fleet.PauseUnsupported())
 			} else if idle, err := idleFromEnv(); err == nil && idle > 0 {
 				fmt.Fprintf(out, "Idle desktops pause after %s (ADF_IDLE_PAUSE)\n", humanDuration(idle))
 			}

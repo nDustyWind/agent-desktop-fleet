@@ -9,6 +9,8 @@ import (
 	"io"
 	"os/exec"
 	"strings"
+
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/proc"
 )
 
 // Runner runs a program with optional stdin and returns its stdout.
@@ -38,6 +40,7 @@ type Exec struct{}
 // Run implements Runner.
 func (Exec) Run(ctx context.Context, stdin io.Reader, name string, args ...string) ([]byte, error) {
 	cmd := exec.CommandContext(ctx, name, args...)
+	proc.Quiet(cmd)
 	cmd.Stdin = stdin
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout

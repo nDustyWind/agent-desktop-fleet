@@ -46,7 +46,7 @@ func (t *tools) runCommand(ctx context.Context, _ *mcp.CallToolRequest, in comma
 	if err := fleet.ValidateName(in.Desktop); err != nil {
 		return nil, commandOut{}, err
 	}
-	out, err := t.fleet.Exec(ctx, in.Desktop, "sh", "-c", in.Command)
+	out, err := t.fleet.ExecStdin(ctx, in.Desktop, nil, "sh", "-c", in.Command)
 	var exitErr *runner.ExitError
 	switch {
 	case err == nil:

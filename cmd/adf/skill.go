@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
@@ -133,8 +134,20 @@ func adfCommand() string {
 	return "adf"
 }
 
+// shellArg quotes a path with spaces (such as one under C:Program Files) for PowerShell,
+// cmd and POSIX shells alike.
+func shellArg(p string) string {
+	if strings.ContainsAny(p, " 	") {
+		return `"` + p + `"`
+	}
+	return p
+}
+
 // mcpHints returns how to register the adf MCP server with each detected agent.
 func mcpHints(targets []skillTarget, adf string) []string {
+	// JSON-encode the path for Cursor: a Windows path is full of backslashes.
+	jsonPath, _ := json.Marshal(adf)
+	adf = shellArg(adf)
 	known := map[string]string{
 		"Claude Code":    "claude mcp add --scope user adf -- " + adf + " mcp",
 		"Codex":          "codex mcp add adf -- " + adf + " mcp",
@@ -142,7 +155,7 @@ func mcpHints(targets []skillTarget, adf string) []string {
 		"GitHub Copilot": "copilot mcp add adf -- " + adf + " mcp",
 		"OpenCode":       "opencode mcp add adf --global -- " + adf + " mcp",
 		"Windsurf":       "devin mcp add adf -s user -- " + adf + " mcp",
-		"Cursor":         `add to ~/.cursor/mcp.json: {"mcpServers":{"adf":{"command":"` + adf + `","args":["mcp"]}}}`,
+		"Cursor":         `add to ~/.cursor/mcp.json: {"mcpServers":{"adf":{"command":` + string(jsonPath) + `,"args":["mcp"]}}}`,
 	}
 	var out []string
 	for _, t := range targets {

@@ -43,7 +43,7 @@ Driving tips worth passing on:
 
 ## 4. Hand over to a human when needed
 
-For a login, captcha, two-factor code, payment or anything irreversible, don't guess. Tell the user which desktop needs them, and to open the console (`adf console`, at http://127.0.0.1:7300 by default), click that desktop and press Take control. Then wait for them by calling `screenshot` with `wait_seconds` 20 again and again (for up to about 5 minutes) until the screen shows they are done.
+For a login, captcha, two-factor code, payment or anything irreversible, don't guess. Tell the user which desktop needs them, and to open the console (`adf console` opens it; it is served at http://127.0.0.1:7400 by default), click that desktop and press Take control. Then wait for them by calling `screenshot` with `wait_seconds` 20 again and again (for up to about 5 minutes) until the screen shows they are done.
 
 ## 5. Report
 

@@ -17,6 +17,7 @@ import (
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 )
 
 // Options configures the server.
@@ -31,7 +32,7 @@ type Options struct {
 
 // Server is the Cua-compatible HTTP API for a fleet.
 type Server struct {
-	fleet    *fleet.Manager
+	fleet    service.Fleet
 	opts     Options
 	commands map[string]command
 
@@ -59,7 +60,7 @@ func detached(ctx context.Context) (context.Context, context.CancelFunc) {
 }
 
 // New returns a server for f.
-func New(f *fleet.Manager, opts Options) *Server {
+func New(f service.Fleet, opts Options) *Server {
 	if opts.NamePrefix == "" {
 		opts.NamePrefix = "cua-"
 	}

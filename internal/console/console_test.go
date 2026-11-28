@@ -19,6 +19,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -70,7 +71,7 @@ func newServer(t *testing.T, rt *fleettest.Fake, opts Options) (*Server, *httpte
 	m := fleet.NewManager(rt, nil)
 	m.Poll, m.Settle = time.Millisecond, 0
 	opts.Token = token
-	s := New(m, opts)
+	s := New(service.NewLocal(m), opts)
 	ts := httptest.NewServer(s.Handler())
 	t.Cleanup(ts.Close)
 	return s, ts

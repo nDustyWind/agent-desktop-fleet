@@ -106,7 +106,7 @@ func (t *tools) pauseDesktop(ctx context.Context, _ *mcp.CallToolRequest, in nam
 	}
 	msg := fmt.Sprintf("paused desktop %q", in.Name)
 	if how == "stopped" {
-		msg = fmt.Sprintf("stopped desktop %q instead of pausing it (%s): its files are kept but open windows were closed; the next action starts it again", in.Name, t.fleet.PauseUnsupported)
+		msg = fmt.Sprintf("stopped desktop %q instead of pausing it (%s): its files are kept but open windows were closed; the next action starts it again", in.Name, t.fleet.PauseUnsupported())
 	}
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil, nil
 }

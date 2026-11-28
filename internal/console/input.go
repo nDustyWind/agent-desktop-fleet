@@ -32,7 +32,7 @@ func point(x, y int) string { return fmt.Sprintf("(%d, %d)", x, y) }
 
 // applyInput performs one input event and returns a short description for the activity log.
 // Typed text is described by its length only.
-func applyInput(ctx context.Context, c *computer.Computer, in inputReq) (string, error) {
+func applyInput(ctx context.Context, c computer.Actions, in inputReq) (string, error) {
 	switch in.Kind {
 	case "click":
 		return point(in.X, in.Y), c.Click(ctx, in.X, in.Y, computer.Button(in.Button))

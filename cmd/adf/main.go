@@ -5,16 +5,25 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"runtime"
+	"time"
 
 	"github.com/spf13/cobra"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentbin"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentclient"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/api"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/daemon"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/host"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -23,29 +32,109 @@ var version = "0.0.0-dev"
 // app holds what commands need. It is built on first use so --help works without smolvm.
 type app struct {
 	smolvmPath string
-	fleet      *fleet.Manager
+
+	fleet  service.Fleet     // the daemon, or a local fleet with ADF_DAEMON=off
+	rec    activity.Recorder // where front ends record their actions
+	client *api.Client       // set when fleet is the daemon
+	local  *fleet.Manager    // set when fleet runs in this process
 }
 
+// localMode reports whether commands run the fleet in-process instead of through the daemon.
+func localMode() bool { return os.Getenv("ADF_DAEMON") == "off" }
+
+// setup connects to the daemon, starting it if needed, or builds a local fleet.
 func (a *app) setup() error {
 	if a.fleet != nil {
 		return nil
 	}
-	bin, err := findSmolvm(a.smolvmPath)
+	if localMode() {
+		m, err := a.newManager(os.Stderr)
+		if err != nil {
+			return err
+		}
+		a.fleet, a.local = service.NewLocal(m), m
+		if log := activityLog(); log != nil {
+			a.rec = log // assigned only when non-nil, so the interface is never a typed nil
+		}
+		return nil
+	}
+	if _, err := findSmolvm(a.smolvmPath); err != nil {
+		return err // say so now rather than as a daemon that exits at once
+	}
+	dir, err := daemon.Dir()
 	if err != nil {
 		return err
 	}
-	m := fleet.NewManager(smolvm.New(bin, runner.Exec{}), os.Stderr)
-	m.Host = host.Read
-	m.PauseUnsupported = pauseUnsupported()
-	m.PrebuiltImage = prebuiltImage()
-	if m.Limits, err = limitsFromEnv(fleet.DefaultLimits()); err != nil {
-		return err
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	opts := daemon.StartOptions{}
+	if a.smolvmPath != "" {
+		opts.Args = []string{"daemon", "run", "--smolvm", a.smolvmPath}
 	}
-	a.fleet = m
+	c, _, err := daemon.Connect(ctx, dir, opts)
+	if err != nil {
+		return fmt.Errorf("%w (set ADF_DAEMON=off to run without the daemon)", err)
+	}
+	a.fleet, a.rec, a.client = c, c, c
 	return nil
 }
 
-// findSmolvm returns the flag value, then smolvm on PATH, then the installer's default location.
+// progress returns ctx with the daemon's progress messages printed to w. A local fleet
+// already prints them through its log.
+func (a *app) progress(ctx context.Context, w io.Writer) context.Context {
+	if a.client == nil {
+		return ctx
+	}
+	return fleet.WithProgress(ctx, func(msg string) { fmt.Fprintln(w, msg) })
+}
+
+// newManager builds the fleet that runs in this process: in the daemon, or everywhere
+// with ADF_DAEMON=off.
+func (a *app) newManager(log io.Writer) (*fleet.Manager, error) {
+	bin, err := findSmolvm(a.smolvmPath)
+	if err != nil {
+		return nil, err
+	}
+	rt := smolvm.New(bin, runner.Exec{})
+	m := fleet.NewManager(rt, log)
+	m.Host = host.Read
+	m.PauseUnsupported = pauseUnsupported()
+	m.FreezeSource = freezeSource()
+	m.PrebuiltImage = prebuiltImage()
+	if m.Limits, err = limitsFromEnv(fleet.DefaultLimits()); err != nil {
+		return nil, err
+	}
+	if os.Getenv("ADF_AGENT") != "off" {
+		pool := &agentclient.Pool{Dial: agentclient.SmolvmExecDialer(bin), Log: log}
+		if agentbin.Available() {
+			pool.Install = func(ctx context.Context, machine string) error {
+				exec := func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error) {
+					return rt.Exec(ctx, machine, stdin, argv...)
+				}
+				return agentclient.Install(ctx, exec, agentbin.Binary)
+			}
+			m.PrepareGuest = func(ctx context.Context, exec fleet.GuestExec) error {
+				return agentclient.Install(ctx, exec, agentbin.Binary)
+			}
+		}
+		m.Agents = pool
+	}
+	return m, nil
+}
+
+// freezeSource reports whether desktops branch from a paused template, which smolvm needs
+// on Windows. ADF_FREEZE_SOURCE=1 or 0 overrides the platform default.
+func freezeSource() bool {
+	switch os.Getenv("ADF_FREEZE_SOURCE") {
+	case "1":
+		return true
+	case "0":
+		return false
+	}
+	return runtime.GOOS == "windows"
+}
+
+// findSmolvm returns the flag value, then smolvm on PATH, then the usual install locations.
 func findSmolvm(flagValue string) (string, error) {
 	if flagValue != "" {
 		return flagValue, nil
@@ -53,13 +142,37 @@ func findSmolvm(flagValue string) (string, error) {
 	if p, err := exec.LookPath("smolvm"); err == nil {
 		return p, nil
 	}
-	if home, err := os.UserHomeDir(); err == nil {
-		p := filepath.Join(home, ".smolvm", "smolvm")
-		if _, err := os.Stat(p); err == nil {
+	for _, p := range smolvmCandidates() {
+		if fi, err := os.Stat(p); err == nil && !fi.IsDir() {
 			return p, nil
 		}
 	}
+	if runtime.GOOS == "windows" {
+		return "", errors.New("smolvm not found: run install.ps1, or unzip smolvm's windows-x86_64 release from https://github.com/smol-machines/smolvm/releases and add it to PATH (or pass --smolvm C:\\path\\to\\smolvm.exe)")
+	}
 	return "", errors.New("smolvm not found: install it from https://github.com/smol-machines/smolvm or pass --smolvm PATH")
+}
+
+// smolvmCandidates lists where installers put smolvm when it is not on PATH.
+func smolvmCandidates() []string {
+	var out []string
+	home, _ := os.UserHomeDir()
+	if runtime.GOOS == "windows" {
+		if la := os.Getenv("LOCALAPPDATA"); la != "" {
+			out = append(out,
+				filepath.Join(la, "Programs", "adf", "smolvm", "smolvm.exe"), // install.ps1
+				filepath.Join(la, "Programs", "smolvm", "smolvm.exe"),
+				filepath.Join(la, "smolvm", "smolvm.exe"))
+		}
+		if home != "" {
+			out = append(out, filepath.Join(home, ".smolvm", "smolvm.exe"))
+		}
+		return out
+	}
+	if home != "" {
+		out = append(out, filepath.Join(home, ".smolvm", "smolvm"))
+	}
+	return out
 }
 
 func newRootCmd() *cobra.Command {
@@ -74,6 +187,7 @@ func newRootCmd() *cobra.Command {
 	root.PersistentFlags().StringVar(&a.smolvmPath, "smolvm", os.Getenv("ADF_SMOLVM"), "path to the smolvm binary (env ADF_SMOLVM)")
 	root.AddCommand(lifecycleCommands(a)...)
 	root.AddCommand(actionCommands(a)...)
+	root.AddCommand(daemonCommand(a))
 	root.AddCommand(mcpCommand(a))
 	root.AddCommand(cuaServerCommand(a))
 	root.AddCommand(consoleCommand(a))

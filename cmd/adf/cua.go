@@ -60,11 +60,12 @@ func cuaServerCommand(a *app) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			opts := cuaserver.Options{Token: token, Desktop: desktop, NamePrefix: prefix, Version: version, Log: cmd.ErrOrStderr()}
+			opts := cuaserver.Options{Token: token, Desktop: desktop, NamePrefix: prefix, Version: version, Log: cmd.ErrOrStderr(),
+				Activity: a.rec}
 			ctx := cmd.Context()
-			if log := activityLog(); log != nil {
-				opts.Activity = log // assigned only when non-nil, so the interface is never a typed nil
-				go runIdlePauser(ctx, a.fleet, log.Path, idle)
+			if log := activityLog(); log != nil && a.local != nil {
+				// Without the daemon, this process pauses idle desktops itself.
+				go runIdlePauser(ctx, a.local, log.Path, idle)
 			}
 			ln, err := net.Listen("tcp", addr)
 			if err != nil {

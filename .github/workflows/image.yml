@@ -25,7 +25,7 @@ jobs:
           name="adf-desktop-v${version}-linux-${{ matrix.arch }}.tar"
           docker buildx build --platform "linux/${{ matrix.arch }}" \
             --build-arg "ADF_IMAGE_VERSION=${version}" \
-            --output "type=docker,dest=${name}" internal/image
+            --output "type=docker,dest=${name}" -f internal/image/Dockerfile .
           gzip -9 "${name}"
           sha256sum "${name}.gz" > "${name}.gz.sha256"
           ls -la "${name}.gz"

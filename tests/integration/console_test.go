@@ -19,6 +19,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/console"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -27,7 +28,7 @@ func TestConsoleEndToEnd(t *testing.T) {
 	defer cancel()
 	m := fleet.NewManager(smolvm.New(smolvmBin(t), runner.Exec{}), os.Stderr)
 	logPath := filepath.Join(t.TempDir(), "activity.jsonl")
-	srv := console.New(m, console.Options{Token: "it", ActivityPath: logPath, Recorder: &activity.Log{Path: logPath}})
+	srv := console.New(service.NewLocal(m), console.Options{Token: "it", ActivityPath: logPath, Recorder: &activity.Log{Path: logPath}})
 	go srv.RunCollector(ctx)
 	ts := httptest.NewServer(srv.Handler())
 	defer ts.Close()

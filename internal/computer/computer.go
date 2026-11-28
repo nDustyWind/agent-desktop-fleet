@@ -49,10 +49,45 @@ const MaxScroll = 50
 // ErrInvalid marks errors caused by bad input, raised before anything runs in the desktop.
 var ErrInvalid = errors.New("invalid input")
 
+// ErrNoCapture is returned by a Capture function that cannot take a screenshot right now;
+// the Computer then captures through exec instead.
+var ErrNoCapture = errors.New("native capture unavailable")
+
+// CaptureFunc takes a screenshot without exec, for example through a guest agent. format
+// is "png" or "jpeg"; quality applies to JPEG.
+type CaptureFunc func(ctx context.Context, format string, quality int) ([]byte, error)
+
+// Actions is everything a Computer can do. Clients of the adf daemon implement it too.
+type Actions interface {
+	Screenshot(ctx context.Context) ([]byte, error)
+	ScreenshotJPEG(ctx context.Context, quality int) ([]byte, error)
+	CursorPosition(ctx context.Context) (int, int, error)
+	Move(ctx context.Context, x, y int) error
+	Click(ctx context.Context, x, y int, b Button) error
+	DoubleClick(ctx context.Context, x, y int, b Button) error
+	ClickAt(ctx context.Context, at *Point, b Button, times int) error
+	MouseDown(ctx context.Context, at *Point, b Button) error
+	MouseUp(ctx context.Context, at *Point, b Button) error
+	Drag(ctx context.Context, x1, y1, x2, y2 int) error
+	DragPath(ctx context.Context, path []Point, b Button) error
+	DragTo(ctx context.Context, x, y int, b Button) error
+	Scroll(ctx context.Context, x, y int, dir Direction, amount int) error
+	ScrollAt(ctx context.Context, at *Point, dir Direction, amount int) error
+	Type(ctx context.Context, text string) error
+	Key(ctx context.Context, combo string) error
+	KeyDown(ctx context.Context, key string) error
+	KeyUp(ctx context.Context, key string) error
+}
+
+var _ Actions = (*Computer)(nil)
+
 // Computer performs actions on one desktop.
 type Computer struct {
 	exec   Execer
 	screen Screen
+	// Capture, when set, is tried first for screenshots; any error falls back to scrot
+	// through exec.
+	Capture CaptureFunc
 }
 
 // New returns a Computer that runs commands through exec.
@@ -302,8 +337,23 @@ var screenshotScript = captureScript("png", "")
 
 var jpegMagic = []byte{0xFF, 0xD8, 0xFF}
 
+// native tries c.Capture and returns its image when it has the expected magic bytes.
+func (c *Computer) native(ctx context.Context, format string, quality int, magic []byte) ([]byte, bool) {
+	if c.Capture == nil {
+		return nil, false
+	}
+	out, err := c.Capture(ctx, format, quality)
+	if err != nil || !bytes.HasPrefix(out, magic) {
+		return nil, false
+	}
+	return out, true
+}
+
 // Screenshot returns the whole screen as PNG bytes.
 func (c *Computer) Screenshot(ctx context.Context) ([]byte, error) {
+	if out, ok := c.native(ctx, "png", 0, pngMagic); ok {
+		return out, nil
+	}
 	out, err := c.exec(ctx, nil, "env", "DISPLAY="+c.screen.Display, "sh", "-c", screenshotScript)
 	if err != nil {
 		return nil, fmt.Errorf("screenshot: %w", err)
@@ -348,6 +398,9 @@ func (c *Computer) CursorPosition(ctx context.Context) (int, int, error) {
 func (c *Computer) ScreenshotJPEG(ctx context.Context, quality int) ([]byte, error) {
 	if quality < 1 || quality > 100 {
 		return nil, fmt.Errorf("%w: jpeg quality %d out of range 1 to 100", ErrInvalid, quality)
+	}
+	if out, ok := c.native(ctx, "jpeg", quality, jpegMagic); ok {
+		return out, nil
 	}
 	script := captureScript("jpg", "-q "+itoa(quality)+" ")
 	out, err := c.exec(ctx, nil, "env", "DISPLAY="+c.screen.Display, "sh", "-c", script)

@@ -17,6 +17,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
@@ -52,7 +53,7 @@ func connectWith(t *testing.T, rt *fleettest.Fake, opts Options) *mcp.ClientSess
 	ctx := context.Background()
 	m := fleet.NewManager(rt, nil)
 	m.Settle = 0
-	server := New(m, opts)
+	server := New(service.NewLocal(m), opts)
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
@@ -445,7 +446,7 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 	ctx := context.Background()
 	m := fleet.NewManager(rt, nil)
 	m.Poll, m.Settle = time.Millisecond, 0
-	server := New(m, Options{Version: "test"})
+	server := New(service.NewLocal(m), Options{Version: "test"})
 	st, ct := mcp.NewInMemoryTransports()
 	ss, err := server.Connect(ctx, st, nil)
 	if err != nil {
