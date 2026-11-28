@@ -9,6 +9,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
 )
@@ -31,10 +32,22 @@ type Machine struct {
 type Client struct {
 	Bin    string
 	Runner runner.Runner
+
+	// VMsDir is smolvm's folder of per-machine folders, used to clear stale socket files
+	// after a failed stop on Windows (see winfix.go). Empty skips that step.
+	VMsDir string
+	// Kill ends a process; nil uses os.Process.Kill. PollInterval paces the waits of the
+	// Windows workarounds. Both are for tests.
+	Kill         func(pid int) error
+	PollInterval time.Duration
+	// Log, if set, reports when a workaround is used.
+	Log func(format string, args ...any)
 }
 
 // New returns a client for the smolvm binary at bin.
-func New(bin string, r runner.Runner) *Client { return &Client{Bin: bin, Runner: r} }
+func New(bin string, r runner.Runner) *Client {
+	return &Client{Bin: bin, Runner: r, VMsDir: defaultVMsDir()}
+}
 
 // machine runs `smolvm machine SUB --error-format json ARGS...`.
 func (c *Client) machine(ctx context.Context, stdin io.Reader, sub string, args ...string) ([]byte, error) {
@@ -113,6 +126,16 @@ func (c *Client) Start(ctx context.Context, name string, branchable bool) error 
 		args = append(args, "--branchable")
 	}
 	_, err := c.machine(ctx, nil, "start", args...)
+	// Windows: sockets left by a failed stop, or a launch record that is about to clear.
+	for retry := 0; retry < 10 && (isCantAccess(err) || isLaunchOwned(err)); retry++ {
+		if isCantAccess(err) {
+			c.removeStaleSockets(name)
+		}
+		if serr := c.sleep(ctx, c.poll()*2); serr != nil {
+			return serr
+		}
+		_, err = c.machine(ctx, nil, "start", args...)
+	}
 	return err
 }
 
@@ -126,10 +149,25 @@ func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	return err
 }
 
-// Stop stops a machine.
+// Stop stops a machine. If smolvm's stop fails with the Windows socket error, the guest's
+// disks are synced, the machine's process is ended if it is still running, and its stale
+// sockets are removed, so the next start works.
 func (c *Client) Stop(ctx context.Context, name string) error {
 	_, err := c.machine(ctx, nil, "stop", "--name", name)
-	return err
+	if !isCantAccess(err) {
+		return err
+	}
+	if c.Log != nil {
+		c.Log("smolvm: stop of %s failed (%v); finishing it", name, err)
+	}
+	syncCtx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	_, _ = c.machine(syncCtx, nil, "exec", "--name", name, "--", "sync")
+	cancel()
+	if err := c.forceStop(ctx, name); err != nil {
+		return err
+	}
+	c.removeStaleSockets(name)
+	return nil
 }
 
 // Delete removes a machine. cascade also removes children branched from it.
@@ -139,6 +177,14 @@ func (c *Client) Delete(ctx context.Context, name string, cascade bool) error {
 		args = append(args, "--cascade")
 	}
 	_, err := c.machine(ctx, nil, "delete", args...)
+	if isCantAccess(err) {
+		// Windows: deleting a running machine stops it first, which hits the same error.
+		if ferr := c.forceStop(ctx, name); ferr != nil {
+			return ferr
+		}
+		c.removeStaleSockets(name)
+		_, err = c.machine(ctx, nil, "delete", args...)
+	}
 	return err
 }
 
