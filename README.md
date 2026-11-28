@@ -45,9 +45,18 @@ run against a real VM, because a full desktop needs a PC with 16 GB of memory.
 
 ## Install
 
-This fork has no published releases yet, so build adf from source. The installers and the
-Homebrew formula in this repository still install the upstream release, which lacks the features
-above.
+The installers install this fork's latest release, and smolvm if it is missing:
+
+```powershell
+irm https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.ps1 | iex   # Windows
+```
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.sh | sh   # macOS, Linux
+```
+
+No release has been published yet, so until then build adf from source as below. The Homebrew
+formula in `Formula/` still installs the upstream release, which lacks the features above.
 
 **1. smolvm and a hypervisor.**
 

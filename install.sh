@@ -1,7 +1,7 @@
 #!/bin/sh
 # Install adf, and smolvm if it is missing.
 #
-#   curl -fsSL https://raw.githubusercontent.com/CodeGeek04/agent-desktop-fleet/main/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.sh | sh
 #
 # Options (environment variables):
 #   ADF_VERSION      version to install, such as 0.1.0 (default: the latest release)
@@ -10,7 +10,7 @@
 #   ADF_BASE_URL     download from this base URL instead of GitHub Releases (for testing)
 set -eu
 
-repo="CodeGeek04/agent-desktop-fleet"
+repo="nDustyWind/agent-desktop-fleet"
 install_dir="${ADF_INSTALL_DIR:-$HOME/.local/bin}"
 
 say() { printf '%s\n' "$*"; }
@@ -86,4 +86,4 @@ say "Give your coding agents the adf skill:"
 say "  ${adf} skill install"
 "${install_dir}/adf" skill install --dry-run 2>/dev/null | sed 's/^would install for /  finds /' || true
 say "In Claude Code you can instead install the plugin (skill and MCP tools together):"
-say "  /plugin install adf --marketplace CodeGeek04/agent-desktop-fleet"
+say "  /plugin install adf --marketplace nDustyWind/agent-desktop-fleet"

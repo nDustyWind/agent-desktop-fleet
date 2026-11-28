@@ -1,6 +1,6 @@
 # Install adf on Windows 10 or 11 (x64), and smolvm if it is missing.
 #
-#   irm https://raw.githubusercontent.com/CodeGeek04/agent-desktop-fleet/main/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.ps1 | iex
 #
 # Options (environment variables):
 #   ADF_VERSION      version to install, such as 0.2.0 (default: the latest release)
@@ -9,7 +9,7 @@
 #   ADF_SMOLVM_VERSION  smolvm release to install, or "latest" (default: 1.35.4; 1.37.0-1.37.7
 #                    cannot restart machines on Windows)
 #   ADF_BASE_URL     download from this base URL instead of GitHub Releases (for testing)
-#   ADF_REPO         GitHub repository to install from (default: CodeGeek04/agent-desktop-fleet)
+#   ADF_REPO         GitHub repository to install from (default: nDustyWind/agent-desktop-fleet)
 #   ADF_NO_MODIFY_PATH  set to 1 to leave your PATH alone
 #
 # No administrator rights are needed, except once to turn on the Windows Hypervisor
@@ -20,7 +20,7 @@ $ProgressPreference = 'SilentlyContinue' # Invoke-WebRequest is many times faste
 
 function Fail([string]$msg) { Write-Host "adf install: $msg" -ForegroundColor Red; exit 1 }
 
-$repo = if ($env:ADF_REPO) { $env:ADF_REPO } else { 'CodeGeek04/agent-desktop-fleet' }
+$repo = if ($env:ADF_REPO) { $env:ADF_REPO } else { 'nDustyWind/agent-desktop-fleet' }
 $installDir = if ($env:ADF_INSTALL_DIR) { $env:ADF_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA 'Programs\adf' }
 
 if ([Environment]::OSVersion.Version.Major -lt 10) { Fail 'adf needs Windows 10 or later' }
