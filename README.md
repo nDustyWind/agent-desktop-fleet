@@ -350,6 +350,11 @@ Agent actions from every `adf mcp` process (for example, each Claude Code sessio
 they happen. The daemon serves the page on 127.0.0.1 only. The link `adf console` prints carries a
 token that opens the console but not the rest of the API.
 
+To work on the console itself, `adf console --demo` serves it on pretend desktops, with no VMs
+and no daemon: their screens are drawn by adf, show the clicks and typing they get, and
+simulated agents keep the activity feed moving. Add `--web internal/console/web` in a clone of
+adf to serve the page from disk, so edits show on reload.
+
 ## Coming from Cua Cloud
 
 Cua Cloud, the hosted sandboxes of [trycua/cua](https://github.com/trycua/cua), shut down on 18
@@ -493,7 +498,8 @@ ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./intern
 - **Without `scripts/build-agent.sh`:** adf still works, but desktops use one runtime exec per
   action instead of the guest agent.
 - **Browser tests** run against a local Chrome, Edge or Chromium (set `ADF_TEST_CHROME` to pick
-  one). They are skipped when none is found.
+  one). They are skipped when none is found. The console's browser tests drive the real page against
+  the demo fleet; `docs/console/before/README.md` says how to retake its screenshots.
 - **Line endings:** the repository keeps LF on every platform (`.gitattributes`), because the
   embedded shell scripts run inside Linux guests.
 
