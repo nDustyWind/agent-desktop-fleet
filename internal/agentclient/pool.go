@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 )
 
@@ -151,6 +152,12 @@ func (p *Pool) Client(ctx context.Context, machine string) *Client {
 		p.mu.Unlock()
 
 		c, err := p.connect(ctx, machine)
+		if err == nil && tryInstall && c.Hello().Version != agentproto.AgentVersion {
+			// An older agent: replace it once, then connect to the new one.
+			p.logf("guest agent in %s is version %s; installing %s", machine, c.Hello().Version, agentproto.AgentVersion)
+			_ = c.Close()
+			c, err = nil, errors.New("agent outdated")
+		}
 		if err != nil && tryInstall && ctx.Err() == nil {
 			p.mu.Lock()
 			if p.installed == nil {

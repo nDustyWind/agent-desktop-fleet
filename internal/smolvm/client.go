@@ -81,6 +81,10 @@ type CreateOpts struct {
 	OverlayGiB int
 	Net        bool
 	Labels     map[string]string
+	// Ports publishes guest TCP ports on the host as "HOST:GUEST". A machine that publishes a
+	// port gets a real network device instead of TSI, and only such a machine can be
+	// branched into children that publish ports of their own.
+	Ports []string
 }
 
 // BranchOpts configures a branch of a running branchable machine.
@@ -91,6 +95,9 @@ type BranchOpts struct {
 	// FreezeSource pauses the source and branches from its checkpoint. Windows hosts need
 	// it: smolvm cannot keep a branch source running there.
 	FreezeSource bool
+	// Ports publishes the child's guest ports as "HOST:GUEST". The source must publish a
+	// port itself (see CreateOpts.Ports).
+	Ports []string
 }
 
 // labelArgs returns --label flags in a stable order.
@@ -113,6 +120,9 @@ func (c *Client) Create(ctx context.Context, o CreateOpts) error {
 		"--cpus", strconv.Itoa(o.CPUs), "--mem", strconv.Itoa(o.MemoryMiB), "--overlay", strconv.Itoa(o.OverlayGiB)}
 	if o.Net {
 		args = append(args, "--net")
+	}
+	for _, p := range o.Ports {
+		args = append(args, "-p", p)
 	}
 	args = append(args, labelArgs(o.Labels)...)
 	_, err := c.machine(ctx, nil, "create", args...)
@@ -144,6 +154,9 @@ func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	args := append([]string{"--from", o.From, "--name", o.Name}, labelArgs(o.Labels)...)
 	if o.FreezeSource {
 		args = append(args, "--freeze-source")
+	}
+	for _, p := range o.Ports {
+		args = append(args, "-p", p)
 	}
 	_, err := c.machine(ctx, nil, "branch", args...)
 	return err
@@ -245,5 +258,37 @@ func (c *Client) Pause(ctx context.Context, name string) error {
 // Resume continues a paused machine.
 func (c *Client) Resume(ctx context.Context, name string) error {
 	_, err := c.machine(ctx, nil, "resume", "--name", name)
+	return err
+}
+
+// CopyTo copies a host file into a running machine. Unlike exec with stdin, it works on
+// every host: smolvm on Windows does not forward stdin to `machine exec -i`.
+func (c *Client) CopyTo(ctx context.Context, name, hostPath, guestPath string) error {
+	_, err := c.Runner.Run(ctx, nil, c.Bin, "machine", "cp", "--error-format", "json", hostPath, name+":"+guestPath)
+	if err != nil {
+		return parseError(err)
+	}
+	return nil
+}
+
+// ExecDetached starts argv in a running machine and returns without waiting; the process
+// keeps running after this call.
+func (c *Client) ExecDetached(ctx context.Context, name string, argv ...string) error {
+	args := append([]string{"--name", name, "-d", "--"}, argv...)
+	_, err := c.machine(ctx, nil, "exec", args...)
+	return err
+}
+
+// UpdateEgress sets a machine's allow list. allowAll lets it reach everything, otherwise it
+// may reach only its own loopback. On a running machine this applies at once, but only if
+// the machine was started with an allow list; otherwise smolvm refuses until it is stopped.
+func (c *Client) UpdateEgress(ctx context.Context, name string, allowAll bool) error {
+	args := []string{"--name", name, "--reset-allow-list"}
+	if allowAll {
+		args = append(args, "--allow-cidr", "0.0.0.0/0", "--allow-cidr", "::/0")
+	} else {
+		args = append(args, "--outbound-localhost-only")
+	}
+	_, err := c.machine(ctx, nil, "update", args...)
 	return err
 }

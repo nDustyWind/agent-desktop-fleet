@@ -258,6 +258,9 @@ func (s *server) exec(ctx context.Context, id uint64, p agentproto.ExecParams, s
 	s.reply(id, agentproto.ExecResult{ExitCode: code, Stderr: stderr}, stdout)
 }
 
+// execWaitDelay is how long an exec waits for its output to close after the program exits.
+const execWaitDelay = 2 * time.Second
+
 // runProcess runs a real process. A program that cannot be found exits 127, as in a shell.
 func runProcess(ctx context.Context, argv, env []string, stdin []byte) ([]byte, []byte, int, error) {
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
@@ -267,7 +270,16 @@ func runProcess(ctx context.Context, argv, env []string, stdin []byte) ([]byte, 
 	}
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	// A program that leaves a background child holding its output open (`cmd &`) would
+	// otherwise keep the request waiting until that child exits.
+	cmd.WaitDelay = execWaitDelay
 	err := cmd.Run()
+	if errors.Is(err, exec.ErrWaitDelay) && cmd.ProcessState != nil {
+		if code := cmd.ProcessState.ExitCode(); code != 0 {
+			return stdout.Bytes(), stderr.Bytes(), code, nil
+		}
+		err = nil
+	}
 	var ee *exec.ExitError
 	switch {
 	case err == nil:

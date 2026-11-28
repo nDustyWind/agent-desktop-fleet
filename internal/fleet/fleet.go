@@ -28,7 +28,9 @@ const (
 	LabelRole     = "adf.role"
 	RoleTemplate  = "template"
 	RoleDesktop   = "desktop"
-	DefaultImage  = "debian:trixie-slim"
+	// LabelAgentPort holds the host port that reaches a machine's listening guest agent.
+	LabelAgentPort = "adf.agent-port"
+	DefaultImage   = "debian:trixie-slim"
 )
 
 // Runtime is what the fleet needs from a VM runtime. *smolvm.Client implements it.
@@ -128,6 +130,11 @@ type Manager struct {
 	// branch smolvm supports on Windows. A paused template then counts as a ready branch
 	// source: it was warm when it was frozen, and resuming it under live children is unsafe.
 	FreezeSource bool
+	// AgentPort, when not zero, is the guest port a listening agent serves on (see
+	// agentproto.GuestPort). The template then publishes it, which also gives it a real
+	// network device, and every desktop publishes it on a host port of its own, recorded in
+	// LabelAgentPort. Windows needs this: smolvm there cannot forward stdin to an exec.
+	AgentPort int
 
 	mu sync.Mutex // serializes template operations; tool calls may arrive concurrently
 
@@ -301,6 +308,11 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if t != nil && !m.templatePublishesAgent(t) {
+		if t, err = m.replaceOldTemplate(ctx, t); err != nil {
+			return err
+		}
+	}
 	if t == nil {
 		img := m.Image
 		if m.PrebuiltImage != nil {
@@ -312,9 +324,13 @@ func (m *Manager) EnsureTemplate(ctx context.Context) error {
 			}
 		}
 		m.logf(ctx, "creating template %s from %s", TemplateName, img)
-		err := m.RT.Create(ctx, smolvm.CreateOpts{
+		ports, portLabels, err := m.agentPortOpts(ctx)
+		if err != nil {
+			return err
+		}
+		err = m.RT.Create(ctx, smolvm.CreateOpts{
 			Name: TemplateName, Image: img, CPUs: 2, MemoryMiB: 2048, OverlayGiB: 8, Net: true,
-			Labels: map[string]string{LabelRole: RoleTemplate},
+			Labels: merge(map[string]string{LabelRole: RoleTemplate}, portLabels), Ports: ports,
 		})
 		m.changed(TemplateName)
 		if err != nil {
@@ -467,9 +483,16 @@ func (m *Manager) CreateDesktop(ctx context.Context, name string) (Desktop, erro
 	if err := m.WarmTemplate(ctx); err != nil {
 		return Desktop{}, err
 	}
+	ports, portLabels, err := m.agentPortOpts(ctx)
+	if err != nil {
+		return Desktop{}, err
+	}
+	if t, _ := m.find(ctx, TemplateName); t != nil && !m.templatePublishesAgent(t) {
+		ports, portLabels = nil, nil // an older template cannot branch with ports; see replaceOldTemplate
+	}
 	err = m.RT.Branch(ctx, smolvm.BranchOpts{
-		From: TemplateName, Name: machine, Labels: map[string]string{LabelRole: RoleDesktop},
-		FreezeSource: m.FreezeSource,
+		From: TemplateName, Name: machine, Labels: merge(map[string]string{LabelRole: RoleDesktop}, portLabels),
+		FreezeSource: m.FreezeSource, Ports: ports,
 	})
 	m.changed(machine) // also covers the template, which a freeze-source branch pauses
 	if err != nil {

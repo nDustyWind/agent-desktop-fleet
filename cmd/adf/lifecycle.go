@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"fmt"
+	"runtime"
 	"text/tabwriter"
 	"time"
 
@@ -29,6 +30,9 @@ func lifecycleCommands(a *app) []*cobra.Command {
 				healthy = false
 			} else {
 				fmt.Fprintf(out, "ok   smolvm: %s (%s)\n", v, bin)
+				if issue := smolvm.KnownIssue(v, runtime.GOOS); issue != "" {
+					fmt.Fprintln(out, "warn smolvm:", issue)
+				}
 			}
 			if err := checkVirtualization(); err != nil {
 				fmt.Fprintln(out, "FAIL virtualization:", err)

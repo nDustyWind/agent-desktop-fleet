@@ -18,6 +18,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentbin"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentclient"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/api"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/daemon"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
@@ -106,20 +107,81 @@ func (a *app) newManager(log io.Writer) (*fleet.Manager, error) {
 	}
 	if os.Getenv("ADF_AGENT") != "off" {
 		pool := &agentclient.Pool{Dial: agentclient.SmolvmExecDialer(bin), Log: log}
+		tcp := agentTransport() == "tcp"
+		if tcp {
+			dir, err := activity.Dir()
+			if err != nil {
+				return nil, err
+			}
+			secret, err := agentclient.LoadSecret(filepath.Join(dir, "agent.key"))
+			if err != nil {
+				return nil, fmt.Errorf("guest agent secret: %w", err)
+			}
+			m.AgentPort = agentproto.GuestPort
+			t := &agentclient.TCPAgent{
+				Port:   m.AgentHostPort,
+				Secret: secret,
+				Exec: func(ctx context.Context, machine string, argv ...string) error {
+					_, err := rt.Exec(ctx, machine, nil, argv...)
+					return err
+				},
+				Detach: rt.ExecDetached,
+			}
+			pool.Dial = agentclient.EitherDialer(t, nil)
+		}
 		if agentbin.Available() {
+			install := func(ctx context.Context, machine string, exec fleet.GuestExec) error {
+				if !tcp {
+					return agentclient.Install(ctx, exec, agentbin.Binary)
+				}
+				return agentclient.InstallWith(ctx, exec, copyInto(rt, machine), agentbin.Binary)
+			}
 			pool.Install = func(ctx context.Context, machine string) error {
 				exec := func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error) {
 					return rt.Exec(ctx, machine, stdin, argv...)
 				}
-				return agentclient.Install(ctx, exec, agentbin.Binary)
+				return install(ctx, machine, exec)
 			}
 			m.PrepareGuest = func(ctx context.Context, exec fleet.GuestExec) error {
-				return agentclient.Install(ctx, exec, agentbin.Binary)
+				return install(ctx, fleet.TemplateName, exec)
 			}
 		}
 		m.Agents = pool
 	}
 	return m, nil
+}
+
+// agentTransport is how adf reaches guest agents: "tcp" (a listening agent on a published
+// port) on Windows, whose smolvm does not forward stdin to an exec, and "exec" (a long-lived
+// `smolvm machine exec -i`) elsewhere. ADF_AGENT_TRANSPORT overrides it.
+func agentTransport() string {
+	switch t := os.Getenv("ADF_AGENT_TRANSPORT"); t {
+	case "tcp", "exec":
+		return t
+	}
+	if runtime.GOOS == "windows" {
+		return "tcp"
+	}
+	return "exec"
+}
+
+// copyInto copies bytes into machine with `smolvm machine cp`, through a temp file.
+func copyInto(rt *smolvm.Client, machine string) agentclient.CopyFunc {
+	return func(ctx context.Context, data []byte, guestPath string) error {
+		f, err := os.CreateTemp("", "adf-copy-*")
+		if err != nil {
+			return err
+		}
+		defer os.Remove(f.Name())
+		if _, err := f.Write(data); err != nil {
+			f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
+			return err
+		}
+		return rt.CopyTo(ctx, machine, f.Name(), guestPath)
+	}
 }
 
 // freezeSource reports whether desktops branch from a paused template, which smolvm needs

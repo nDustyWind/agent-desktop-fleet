@@ -23,7 +23,7 @@ import (
 
 // AgentVersion is the version of adf-agent built from this source tree. The host installs
 // its embedded agent into a desktop whose agent reports another version.
-const AgentVersion = "0.2.0"
+const AgentVersion = "0.3.0"
 
 // Proto is the protocol revision. Both sides refuse a hello with another revision.
 const Proto = 1
@@ -34,6 +34,9 @@ const (
 	TypeRequest  = "req"
 	TypeResponse = "res"
 	TypeEvent    = "event"
+	// TypeAuth is the host's first frame on a TCP connection; its params are AuthParams. The
+	// agent answers with hello only when the token matches.
+	TypeAuth = "auth"
 )
 
 // Methods the agent serves.
@@ -221,3 +224,11 @@ type FileParams struct {
 	Path string `json:"path"`
 	Mode uint32 `json:"mode,omitempty"` // write_file only; 0 means 0644
 }
+
+// AuthParams authenticates a TCP connection to a listening agent.
+type AuthParams struct {
+	Token string `json:"token"`
+}
+
+// GuestPort is the TCP port a listening agent serves on inside the desktop.
+const GuestPort = 7300

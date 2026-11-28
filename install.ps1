@@ -6,6 +6,8 @@
 #   ADF_VERSION      version to install, such as 0.2.0 (default: the latest release)
 #   ADF_INSTALL_DIR  where to put adf (default: %LOCALAPPDATA%\Programs\adf)
 #   ADF_SKIP_SMOLVM  set to 1 to skip installing smolvm
+#   ADF_SMOLVM_VERSION  smolvm release to install, or "latest" (default: 1.35.4; 1.37.0-1.37.7
+#                    cannot restart machines on Windows)
 #   ADF_BASE_URL     download from this base URL instead of GitHub Releases (for testing)
 #   ADF_REPO         GitHub repository to install from (default: CodeGeek04/agent-desktop-fleet)
 #   ADF_NO_MODIFY_PATH  set to 1 to leave your PATH alone
@@ -73,9 +75,11 @@ try {
     if ($env:ADF_SKIP_SMOLVM -ne '1' -and -not $haveSmolvm) {
         Write-Host ''
         Write-Host 'Installing smolvm, which runs each desktop in a microVM (https://github.com/smol-machines/smolvm)'
+        $smolvmVersion = if ($env:ADF_SMOLVM_VERSION) { $env:ADF_SMOLVM_VERSION } else { '1.35.4' }
+        $relPath = if ($smolvmVersion -eq 'latest') { 'latest' } else { "tags/v$($smolvmVersion.TrimStart('v'))" }
         try {
-            $rel = Invoke-RestMethod -Headers $headers 'https://api.github.com/repos/smol-machines/smolvm/releases/latest'
-        } catch { Fail "could not look up the latest smolvm release: $_" }
+            $rel = Invoke-RestMethod -Headers $headers "https://api.github.com/repos/smol-machines/smolvm/releases/$relPath"
+        } catch { Fail "could not look up smolvm release ${smolvmVersion}: $_" }
         $asset = $rel.assets | Where-Object { $_.name -match 'windows' -and $_.name -match 'x86_64' -and $_.name -match '\.zip$' } | Select-Object -First 1
         if (-not $asset) { Fail "smolvm $($rel.tag_name) has no Windows x86_64 zip; install it yourself, then run: adf doctor" }
         $zip = Join-Path $tmp $asset.name

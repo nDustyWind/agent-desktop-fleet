@@ -27,6 +27,8 @@ type Fake struct {
 	BranchDelay time.Duration
 	// StatsFunc decides each Stats result. Nil returns zero stats.
 	StatsFunc func(name string) (smolvm.Stats, error)
+	// Ports records the ports each machine was created or branched with.
+	Ports map[string][]string
 }
 
 // New returns an empty Fake.
@@ -71,6 +73,7 @@ func (f *Fake) Create(_ context.Context, o smolvm.CreateOpts) error {
 	defer f.mu.Unlock()
 	f.record("create " + o.Name)
 	f.Machines[o.Name] = &smolvm.Machine{Name: o.Name, State: "stopped", Labels: o.Labels, Image: o.Image}
+	f.setPorts(o.Name, o.Ports)
 	return nil
 }
 
@@ -111,6 +114,7 @@ func (f *Fake) Branch(_ context.Context, o smolvm.BranchOpts) error {
 		return fmt.Errorf("machine %s already exists", o.Name)
 	}
 	f.Machines[o.Name] = &smolvm.Machine{Name: o.Name, State: "running", Labels: o.Labels, ParentMachine: o.From}
+	f.setPorts(o.Name, o.Ports)
 	return nil
 }
 
@@ -198,4 +202,11 @@ func (f *Fake) Resume(_ context.Context, name string) error {
 	}
 	m.State = "running"
 	return nil
+}
+
+func (f *Fake) setPorts(name string, ports []string) {
+	if f.Ports == nil {
+		f.Ports = map[string][]string{}
+	}
+	f.Ports[name] = append([]string(nil), ports...)
 }

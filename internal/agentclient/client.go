@@ -90,6 +90,15 @@ func Connect(ctx context.Context, rwc io.ReadWriteCloser, timeout time.Duration)
 	c := &Client{rwc: rwc, hello: hr.h, pending: map[uint64]chan response{},
 		streams: map[uint64]func(agentproto.CaptureResult, []byte){}, done: make(chan struct{})}
 	go c.readLoop(br)
+	// A hello alone is not proof: a runtime may pass output but not input (smolvm on Windows
+	// never forwards stdin to `machine exec -i`). One answered request is.
+	pctx, cancel := context.WithTimeout(ctx, timeout)
+	err := c.Ping(pctx)
+	cancel()
+	if err != nil {
+		_ = c.Close()
+		return nil, fmt.Errorf("%w: the agent said hello but does not answer requests: %v", agentproto.ErrNotSent, err)
+	}
 	return c, nil
 }
 

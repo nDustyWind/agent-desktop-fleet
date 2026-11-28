@@ -49,9 +49,18 @@ or `scrot` in the guest; a screenshot also wrote a temp file. Starting processes
 Windows in particular. `adf-agent` (about 1.4 MB compressed, built for amd64 and arm64 and embedded
 in adf) runs once per desktop and keeps one connection:
 
-- **Transport:** a long-lived `smolvm machine exec -i -- adf-agent serve --stdio`. It needs nothing
-  from the runtime but exec, so it works on every smolvm host. The protocol (`internal/agentproto`)
-  multiplexes many concurrent requests over that stream: `"AF" | header length | body length |
+- **Transport:** on Linux and macOS, a long-lived `smolvm machine exec -i -- adf-agent serve
+  --stdio`. On Windows, smolvm does not forward stdin to `machine exec`, so the agent listens on
+  TCP port 7300 in the guest instead (`serve --listen`, started with `machine exec -d`), and each
+  desktop publishes that port on its own host loopback port, recorded in the `adf.agent-port`
+  label. The template publishes the port too, because only a machine with a published port (a
+  virtio-net device rather than TSI) can be branched into children that publish ports. A TCP
+  connection must first send a token, an HMAC of the desktop's name under a secret kept in adf's
+  data folder (`agent.key`); the agent reads its token file on every connection, so a copied
+  desktop takes a new token without a restart. `ADF_AGENT_TRANSPORT=tcp|exec` overrides the
+  choice. Either way, a connection counts only after a request is answered: a hello alone once
+  hid a stream that carried output but no input. The protocol (`internal/agentproto`)
+  multiplexes many concurrent requests over the stream: `"AF" | header length | body length |
   JSON header | raw body`, so screenshots and stdin travel without base64.
 - **Screenshots** come straight from the X server (`GetImage`) and are encoded in the guest, with
   scrot as a fallback. **Commands** (xdotool for input, anything for `run_command`) start as local
@@ -65,8 +74,10 @@ in adf) runs once per desktop and keeps one connection:
   in the background and the current action uses exec. Desktops whose agent cannot start are left
   alone with exponential backoff (20 s up to 5 min).
 - **Installation:** the template gets the agent when it is provisioned (`Manager.PrepareGuest`), so
-  every branch has it; older desktops get it on first contact. The next prebuilt image bakes it in
-  (`internal/image/Dockerfile` now builds from the repository root).
+  every branch has it; older desktops get it on first contact, and an agent of an older version
+  is replaced and reconnected once. On Windows the binary goes in with `smolvm machine cp`. The
+  next prebuilt image bakes it in (`internal/image/Dockerfile` now builds from the repository
+  root).
 
 ## The browser
 
@@ -164,12 +175,18 @@ Windows 11 PC: daemon autostart and detach, survival after the parent
 exits, one daemon after concurrent first commands, the console and token scoping, WHP detection,
 host stats, and `install.ps1` against a local release.
 
-Not yet run against real smolvm VMs: whether `smolvm machine exec -i` streams stdout while the
-agent runs (if it buffers, the handshake times out and adf falls back to exec, slower but correct),
-`--freeze-source` branching on Windows, the X11 capture path inside the guest (its pixel
-conversion is unit tested; scrot is the fallback), and Chromium inside the guest (start script,
-the Debian package, tunnel throughput over `smolvm machine exec -i`). Run the integration tests on
-a Windows PC with smolvm to confirm them.
+Measured on a Windows 11 laptop with smolvm 1.35.4 (`TestRealAgentOverSmolvmExec`, alpine guest): agent
+install by `machine cp` in about 0.25 s, hello in 140 ms, a ping round trip in 0.2 ms, an exec
+through the agent in 2 ms (a `smolvm machine exec` takes about 3 s there), and a tunnel at about
+160 MiB/s. smolvm 1.37.0 to 1.37.7 cannot stop or restart machines on Windows (os error 1920,
+smolvm issue #2473): adf works around it, `adf doctor` warns, and `install.ps1` installs 1.35.4.
+`--freeze-source` branching with published ports works there; with an egress allow list set on
+the template it does not (a DAX checkpoint error), so templates carry no allow list.
+
+Not yet run against real smolvm VMs: the X11 capture path inside the guest (its pixel
+conversion is unit tested; scrot is the fallback) and Chromium inside the guest (start script,
+the Debian package). A full desktop needs about 2 GB of free memory per VM; run the integration
+tests on a PC with 16 GB to confirm them.
 
 ## Next
 
