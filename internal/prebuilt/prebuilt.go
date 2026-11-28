@@ -17,7 +17,7 @@ import (
 )
 
 // Repo hosts the image releases.
-const Repo = "CodeGeek04/agent-desktop-fleet"
+const Repo = "nDustyWind/agent-desktop-fleet"
 
 // Name is the release asset for an image version and CPU architecture (amd64 or arm64).
 func Name(version, arch string) string {

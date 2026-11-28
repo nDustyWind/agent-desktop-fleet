@@ -83,7 +83,7 @@ func TestGetFailsWhenUnavailable(t *testing.T) {
 }
 
 func TestURL(t *testing.T) {
-	want := "https://github.com/CodeGeek04/agent-desktop-fleet/releases/download/image-v3/adf-desktop-v3-linux-arm64.tar.gz"
+	want := "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/image-v3/adf-desktop-v3-linux-arm64.tar.gz"
 	if got := URL("3", "arm64"); got != want {
 		t.Fatalf("URL = %q", got)
 	}
