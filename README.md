@@ -4,64 +4,83 @@
 https://github.com/user-attachments/assets/2ab670bf-780c-468c-a540-9e14d5c19c3b
 
 
-
-
-
 Run many lightweight, sandboxed Linux desktops on your own computer, give any agent the tools to
-use them over MCP, and watch every one of them live. adf is infrastructure only: desktop
-lifecycle, computer-use tools and a console. Bring your own agent.
+use them over MCP, and watch every one of them live. adf is infrastructure only: desktops, the
+tools to use them, a browser driver, network controls and a console. Bring your own agent.
 
-Each desktop is a [smolvm](https://github.com/smol-machines/smolvm) microVM running Xvfb, openbox
-and Firefox at 1280x800. Desktops are copies of a template, so they start in about a second and
-share its memory until they change it. One background daemon owns the fleet, and a small agent
-inside each desktop takes screenshots and runs input without starting a new process on your
-computer for every action. See [docs/architecture.md](docs/architecture.md).
+Each desktop is a [smolvm](https://github.com/smol-machines/smolvm) microVM running Xvfb, openbox,
+Firefox and Chromium at 1280x800. Desktops are copies of a template, so they start in about a
+second and share its memory until they change it. One background daemon owns the fleet. A small
+agent inside each desktop takes screenshots, runs input and commands, tunnels to Chromium and
+proxies the desktop's network, so adf doesn't start a new process on your computer for every
+action. See [docs/architecture.md](docs/architecture.md).
 
-Status: early development. Windows 10 and 11 (x64) is the primary platform; macOS (Apple
+**Status: early development.** Windows 10 and 11 (x64) is the primary platform. macOS (Apple
 silicon) and Linux (KVM) are supported too.
+
+## About this fork
+
+This is a rebuild of [CodeGeek04/agent-desktop-fleet](https://github.com/CodeGeek04/agent-desktop-fleet),
+which made adf: the CLI, MCP tools, console, skill and Cua-compatible server. On top of that, this
+fork adds:
+
+- **The adf daemon**: one process per user owns every desktop. It serves capacity checks that
+  can't overshoot, an HTTP API, MCP over HTTP, the console and a live event feed.
+- **A guest agent in every desktop**: actions, screenshots and commands take milliseconds instead
+  of one runtime process each. On Windows it listens on a published port with a per-desktop token.
+- **Windows first**: Windows Hypervisor Platform detection, frozen-template branching, host
+  memory and CPU, no console windows, `install.ps1`, and workarounds for smolvm bugs on Windows.
+- **Chromium driven over DevTools**: parallel tabs, isolated contexts with their own proxies, text
+  snapshots with element refs, extraction, fan-out runs across desktops, and a CDP endpoint for
+  Playwright and Puppeteer.
+- **Egress per desktop**: upstream proxies with rotation and failover, allow and deny lists, and a
+  strict mode that cuts off every way out except through adf. Proxy logins never enter the
+  desktop.
+
+What has been tested, and what hasn't yet, is listed in
+[docs/architecture.md](docs/architecture.md#tested-and-not-yet-tested). In short, the daemon, guest
+agent, browser driver and egress have unit and end-to-end tests. The guest agent and its local
+proxy have also run in real smolvm VMs on Windows. Chromium inside a full desktop has not yet been
+run against a real VM, because a full desktop needs a PC with 16 GB of memory.
 
 ## Install
 
-**Windows 10 or 11 (x64)**, in PowerShell:
+This fork has no published releases yet, so build adf from source. The installers and the
+Homebrew formula in this repository still install the upstream release, which lacks the features
+above.
 
-```powershell
-irm https://raw.githubusercontent.com/CodeGeek04/agent-desktop-fleet/main/install.ps1 | iex
-```
+**1. smolvm and a hypervisor.**
 
-The script installs `adf.exe` and smolvm to `%LOCALAPPDATA%\Programs\adf` (it checks the published
-SHA-256), adds them to your PATH and runs `adf doctor`. No administrator rights are needed, except
-once to turn on the Windows Hypervisor Platform, which smolvm runs on, if it is off:
+- **Windows 10 or 11 (x64):**
+  - Install [smolvm 1.35.4](https://github.com/smol-machines/smolvm/releases/tag/v1.35.4)
+    (`windows-x86_64`). Unzip it and put `smolvm.exe` on your PATH, or pass `--smolvm PATH`.
+  - Don't use smolvm 1.37.0 to 1.37.7 on Windows: they cannot stop or restart machines
+    ([smolvm#2473](https://github.com/smol-machines/smolvm/issues/2473)). `adf doctor` warns
+    about them.
+  - smolvm runs on the Windows Hypervisor Platform. If it is off, turn it on once from an
+    administrator PowerShell, then restart:
 
-```powershell
-Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform   # administrator PowerShell, then restart
-```
+    ```powershell
+    Enable-WindowsOptionalFeature -Online -FeatureName HypervisorPlatform
+    ```
 
-On Windows, smolvm cannot keep a branch source running, so desktops are branched from a frozen
-(paused) template; adf does this for you (`ADF_FREEZE_SOURCE`).
+- **macOS (Apple silicon) and Linux (x86_64 or arm64 with KVM: bare metal, or a cloud VM with
+  nested virtualization):** install smolvm 1.37 or newer from
+  [its releases](https://github.com/smol-machines/smolvm).
 
-**macOS and Linux:**
+**2. adf**, with Go 1.25 (on Windows, run these in Git Bash):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/CodeGeek04/agent-desktop-fleet/main/install.sh | sh
+git clone https://github.com/nDustyWind/agent-desktop-fleet
+cd agent-desktop-fleet
+sh scripts/build-agent.sh              # the guest agent, embedded in adf
+go build -o bin/adf ./cmd/adf          # bin/adf.exe on Windows; put it on your PATH
+adf doctor                             # checks smolvm and hardware virtualization
 ```
-
-The script installs `adf` to `~/.local/bin` (it checks the published SHA-256) and installs smolvm
-if it is missing. Or with Homebrew:
-
-```sh
-brew tap CodeGeek04/adf https://github.com/CodeGeek04/agent-desktop-fleet
-brew install CodeGeek04/adf/adf
-```
-
-Supported: Windows 10 and 11 on x64 with the Windows Hypervisor Platform, Apple silicon Macs, and
-Linux on x86_64 or arm64 with KVM (bare metal, or a cloud VM with nested virtualization). The binaries are not notarized; installs through the script or
-Homebrew are not quarantined, but if you download an archive in a browser, clear the quarantine
-flag with `xattr -d com.apple.quarantine adf`.
 
 ## Quick start
 
 ```sh
-adf doctor          # checks smolvm and hardware virtualization
 adf init            # gets the desktop template ready (downloads a prebuilt image once)
 adf create a b      # two running desktops
 adf key a ctrl+l && adf type a "example.com" && adf key a Return
@@ -72,21 +91,25 @@ adf rm a b
 
 ## Use with your coding agent
 
-adf works with any MCP client. Two pieces make an agent good at it: the **MCP tools** (`adf mcp`)
-and the **adf skill**, which teaches the agent to split a task across desktops, stay within your
-computer's limits, run desktops in parallel, hand you control for logins or payments, and delete
-its desktops afterwards.
+adf works with any MCP client. Two pieces make an agent good at it:
+
+- the **MCP tools** (`adf mcp`);
+- the **adf skill**, which teaches the agent to:
+  - split a task across desktops and run them in parallel, within your computer's limits;
+  - use the browser tools for web pages;
+  - set proxies and network limits;
+  - hand you control for logins or payments;
+  - delete its desktops afterwards.
 
 **Claude Code: install the plugin** (skill and MCP tools together):
 
 ```
-/plugin install adf --marketplace CodeGeek04/agent-desktop-fleet
+/plugin install adf --marketplace nDustyWind/agent-desktop-fleet
 ```
 
 Then ask in plain words, for example: "Use adf desktops to compare a long weekend in Seattle, San
 Diego or Las Vegas: flights, hotels and things to do." The plugin starts `adf mcp`, so `adf` must
-be on your PATH. If you added the server with `claude mcp add` before, remove that copy with
-`claude mcp remove adf`.
+be on your PATH.
 
 **Codex, Cursor, Gemini CLI, GitHub Copilot, OpenCode, Amp, Goose, Windsurf, Cline, Kiro:**
 
@@ -94,7 +117,7 @@ be on your PATH. If you added the server with `claude mcp add` before, remove th
 adf skill install            # copies the skill into every agent it finds (--dry-run to preview)
 ```
 
-Or with the `skills` CLI: `npx skills add CodeGeek04/agent-desktop-fleet --skill adf-desktops`.
+Or with the `skills` CLI: `npx skills add nDustyWind/agent-desktop-fleet --skill adf-desktops`.
 Then add the MCP server (`adf skill install` prints the right command for each agent it finds):
 
 | Agent | Command |
@@ -108,14 +131,17 @@ Then add the MCP server (`adf skill install` prints the right command for each a
 
 Without the skill, agents still get short guidance from the server's own MCP instructions.
 
-`adf mcp` serves these tools: `create_desktop`, `list_desktops`, `delete_desktop`,
-`start_desktop`, `pause_desktop`, `fleet_status`, `screenshot`, `click`, `move_mouse`, `drag`,
-`scroll`, `type_text`, `press_key`, `cursor_position` and `run_command`. Actions return a
-screenshot of the result by default, and an action on a paused or stopped desktop wakes it.
-With the daemon it also serves the browser tools: `browser_open`, `browser_tabs`,
-`browser_navigate`, `browser_snapshot`, `browser_act`, `browser_extract`, `browser_eval`,
-`browser_screenshot`, `browser_context`, `browser_close` and `browser_run` (see
-[the browser](#the-browser-parallel-tabs-scraping-and-testing)).
+The tools:
+
+| | |
+|---|---|
+| Desktops | `create_desktop`, `list_desktops`, `delete_desktop`, `start_desktop`, `pause_desktop`, `fleet_status` |
+| Computer use | `screenshot`, `click`, `move_mouse`, `drag`, `scroll`, `type_text`, `press_key`, `cursor_position`, `run_command` |
+| Browser | `browser_open`, `browser_tabs`, `browser_navigate`, `browser_snapshot`, `browser_act`, `browser_extract`, `browser_eval`, `browser_screenshot`, `browser_context`, `browser_close`, `browser_run` |
+| Egress | `egress_set`, `egress_status`, `egress_clear`, `egress_flows` |
+
+Actions return a screenshot of the result by default. An action on a paused or stopped desktop
+wakes it. The browser and egress tools need the guest agent, which is on by default.
 
 Every `adf mcp` is a thin client of the adf daemon, which the first adf command starts in the
 background. The daemon also serves the same tools over streamable HTTP at
@@ -128,11 +154,14 @@ ADF_MCP_TOKEN=change-me adf mcp --http 127.0.0.1:7401   # endpoint: http://127.0
 
 ## The browser: parallel tabs, scraping and testing
 
-Every desktop also has Chromium, which adf drives over the DevTools protocol. Chromium runs on the
-desktop's screen, so the console shows every tab, but agents work with text: a snapshot of the
-page in which links, buttons and fields carry refs such as `[ref=e12]`, and actions that target
-those refs. That is faster and more exact than screenshots and clicks, and one desktop runs many
-tabs at once. Chromium starts the first time a browser command or tool needs it.
+Every desktop also has Chromium, which adf drives over the DevTools protocol.
+
+- **What the agent sees:** Chromium runs on the desktop's screen, so the console shows every tab.
+  Agents work with text instead: a snapshot of the page in which links, buttons and fields carry
+  refs such as `[ref=e12]`, and actions that target those refs.
+- **Why text:** it is faster and more exact than screenshots and clicks, and one desktop runs many
+  tabs at once.
+- **When it starts:** the first time a browser command or tool needs it.
 
 ```sh
 adf browser open qa https://example.com --snapshot     # prints the tab ID and the page outline
@@ -142,16 +171,21 @@ adf browser extract qa TAB --selector .product --field title=h2 --field url=a@hr
 adf browser screenshot qa TAB --full-page -o page.png
 ```
 
-**Contexts** are isolated profiles inside one Chromium, each with its own cookies, storage and,
-optionally, its own proxy (including `user:pass@` proxies; adf answers the proxy's login).
-`adf browser open qa URL --isolated --proxy http://user:pass@host:port` opens a tab in a fresh
-context that closes with it; `adf browser context qa --proxy ...` makes one to reuse. Tabs opened
-without a context share the desktop's default profile, so a login made there (by you, through the
-console) is available to later tabs.
+**Contexts** are isolated profiles inside one Chromium. Each has its own cookies and storage, and
+optionally its own proxy, including `user:pass@` proxies.
 
-**Fan-out runs** load many URLs in parallel across desktops, each page in its own tab and, unless
-`--shared`, its own context, and return every result in order. Failed pages are retried once,
-through the next proxy when you rotate several:
+- `adf browser open qa URL --isolated --proxy http://user:pass@host:port` opens a tab in a fresh
+  context that closes with it.
+- `adf browser context qa --proxy ...` makes a context to reuse.
+- With egress on, a context's proxy runs through the host's gateway, so its login never reaches
+  the desktop.
+- Tabs opened without a context share the desktop's default profile. A login you make there
+  through the console is available to later tabs.
+
+**Fan-out runs** load many URLs in parallel across desktops and return every result in order.
+
+- Each page gets its own tab and, unless `--shared`, its own context.
+- A failed page is retried once, through the next proxy when you rotate several.
 
 ```sh
 adf browser run --desktop a,b --urls-file urls.txt --concurrency 8 \
@@ -159,21 +193,27 @@ adf browser run --desktop a,b --urls-file urls.txt --concurrency 8 \
 ```
 
 **Playwright and Puppeteer** can connect to a desktop's Chromium through the daemon.
-`adf browser cdp qa` prints the endpoint; it carries the daemon's token, so treat it as a secret:
+`adf browser cdp qa` prints the endpoint. It carries the daemon's token, so treat it as a secret:
 
 ```js
 const browser = await chromium.connectOverCDP(endpoint)   // Playwright
 ```
 
-or `npx @playwright/mcp --cdp-endpoint ENDPOINT` for Playwright MCP. The DevTools port listens on
-the desktop's loopback only; the daemon reaches it through the guest agent, so nothing is exposed
-on your computer or network.
+For Playwright MCP, use `npx @playwright/mcp --cdp-endpoint ENDPOINT`. The DevTools port listens
+only on the desktop's loopback. The daemon reaches it through the guest agent, so nothing is
+exposed on your computer or network.
 
 ## Egress: proxies, rotation and allow lists per desktop
 
-Each desktop can have egress rules: upstream proxies (HTTP, HTTPS or SOCKS5, with logins), rotated
-sticky (one proxy per desktop until it fails) or round-robin (the next proxy per connection) with
-failover, allow and deny lists of hosts, IPs and CIDR ranges, and strict mode.
+Each desktop can have egress rules:
+
+- **Upstream proxies:** HTTP, HTTPS or SOCKS5, with logins.
+- **Rotation**, with failover:
+  - sticky: one proxy per desktop until it fails;
+  - round-robin: the next proxy for every connection.
+- **Allow and deny lists** of hosts, IPs and CIDR ranges.
+- **Named routes:** a second way out that an app picks by name.
+- **Strict mode:** nothing leaves the desktop except through adf.
 
 ```sh
 adf create a --proxy http://user:pass@proxy.example:8080 --strict
@@ -185,20 +225,22 @@ adf egress strict a off
 adf egress clear a
 ```
 
-adf runs a small local proxy inside the desktop (HTTP and SOCKS5 on `127.0.0.1:3128`). The
-desktop's Chromium and the commands adf runs use it, and other apps can (`http_proxy` and the
-rest are set for `adf exec`). Every connection is decided and dialed on your computer, so proxy
-passwords never enter the desktop. **Strict** mode closes every other way out: the desktop's own
-network is limited to its loopback, so apps that ignore the proxy get no network at all. Turning it
-on restarts a running desktop once if it was started without an allow list. Direct connections
-never reach your computer's loopback or link-local (cloud metadata) addresses, and
-`--block-private` keeps them off private networks too.
+How it works:
 
-Browser contexts with their own proxy (`--isolated --proxy ...`) go through the same gateway: adf
-adds a named route for the context and points it at its own local port, so the proxy login stays
-on the host there too. Rules are kept in adf's data folder and come back when the daemon restarts.
-Agents get the same controls as the `egress_set`, `egress_status`, `egress_clear` and
-`egress_flows` MCP tools.
+- **The local proxy:** adf runs a small proxy inside the desktop (HTTP and SOCKS5 on
+  `127.0.0.1:3128`). The desktop's Chromium and the commands adf runs use it. Other apps can use
+  it too: `http_proxy` and the rest are set for `adf exec`.
+- **Decided on the host:** every connection is decided and dialed on your computer, so proxy
+  passwords never enter the desktop.
+- **Strict mode:** limits the desktop's own network to its loopback, so apps that ignore the
+  proxy get no network at all. Turning it on restarts a running desktop once if the desktop was
+  started without an allow list.
+- **Your own network:** direct connections never reach your computer's loopback or link-local
+  addresses (such as cloud metadata). `--block-private` keeps them off private networks too.
+- **Saved rules:** rules are kept in adf's data folder and come back when the daemon restarts.
+  They are removed with their desktop.
+
+`--proxies-file` (or `-` for stdin) keeps proxy passwords out of your shell history.
 
 ## The daemon
 
@@ -208,12 +250,16 @@ adf daemon stop     # desktops keep running; the next adf command starts the dae
 adf daemon run      # run it in the foreground instead, with logs on the terminal
 ```
 
-One daemon per user owns every desktop: capacity checks, the machine list and the connection to
+One daemon per user owns every desktop. Capacity checks, the machine list and the connection to
 each desktop's guest agent live there, so ten agents creating desktops at once cannot overshoot
-your limits. It listens on 127.0.0.1 only; its address and token are in `daemon.json` in adf's
-folder (`%AppData%\adf` on Windows), readable only by you. A daemon started in the background
-logs to `daemon.log` there. Set `ADF_DAEMON=off` to run everything in-process as before. The
-HTTP API is described in [docs/architecture.md](docs/architecture.md).
+your limits.
+
+- **Access:** the daemon listens on 127.0.0.1 only. Its address and token are in `daemon.json` in
+  adf's folder (`%AppData%\adf` on Windows), readable only by you.
+- **Logs:** a daemon started in the background logs to `daemon.log` in the same folder.
+- **Without it:** set `ADF_DAEMON=off` to run everything in-process.
+
+The HTTP API is described in [docs/architecture.md](docs/architecture.md#api-v1).
 
 ## Watch and take over: the console
 
@@ -221,12 +267,15 @@ HTTP API is described in [docs/architecture.md](docs/architecture.md).
 adf console
 ```
 
-Opens a local page with every desktop live, its CPU and memory, and the latest agent action. A
-desktop's border turns amber while an agent acts on it. Click a desktop to watch it closely,
-follow its activity feed, or press "Take control" to use your own mouse and keyboard on it.
+Opens a local page with every desktop live, its CPU and memory, and the latest agent action.
+
+- A desktop's border turns amber while an agent acts on it.
+- Click a desktop to watch it closely or follow its activity feed.
+- Press "Take control" to use your own mouse and keyboard on it.
+
 Agent actions from every `adf mcp` process (for example, each Claude Code session) show up as
-they happen. The daemon serves the page on 127.0.0.1 only, and the link `adf console` prints
-carries a token that opens the console but not the rest of the API.
+they happen. The daemon serves the page on 127.0.0.1 only. The link `adf console` prints carries a
+token that opens the console but not the rest of the API.
 
 ## Coming from Cua Cloud
 
@@ -257,21 +306,35 @@ export CUA_API_KEY=TOKEN
 export CUA_BASE_URL=http://127.0.0.1:8000
 ```
 
-`Sandbox.ephemeral(Image.linux())` creates a desktop named `cua-` and six random characters and
+`Sandbox.ephemeral(Image.linux())` creates a desktop named `cua-` plus six random characters, and
 deletes it at the end of the block. A `~/.cua/credentials` file takes priority over `CUA_API_KEY`.
 
-Requests name their desktop with `X-Container-Name`, which both clients send, or with a `/d/NAME/`
-base URL; with a single desktop no name is needed. Every command appears in `adf console` as a Cua
-agent action, and a paused or stopped desktop wakes on the next command. On an address other than
-127.0.0.1, set the token with `--token` or `ADF_CUA_TOKEN`: the server refuses to start without one.
+Notes on the server:
 
-Supported: screenshots (PNG and JPEG), clicks, mouse button down and up, drags, scrolling,
-typing, keys and hotkeys, key down and up, `run_command` with a timeout, the file commands, and
-the `/v1/vms` calls to create, list, start, stop, suspend, restart and delete. Not supported:
-Windows and macOS sandboxes, the current Cua SDK (`cua-sandbox` 0.9.0 and later, which cannot
-reach this API), the WebSocket API (used by cua-computer before 0.4 and the TypeScript SDK),
-clipboard, window management, `launch` and `open`, terminals (PTY) and `/playwright_exec`. Sizes
-and regions in create requests are ignored: every desktop is 1280x800 with Firefox.
+- **Naming the desktop:** requests use `X-Container-Name`, which both clients send, or a
+  `/d/NAME/` base URL. With a single desktop no name is needed.
+- **Activity:** every command appears in `adf console` as a Cua agent action, and a paused or
+  stopped desktop wakes on the next command.
+- **Other addresses:** on an address other than 127.0.0.1, set the token with `--token` or
+  `ADF_CUA_TOKEN`. The server refuses to start without one.
+
+Supported:
+
+- screenshots (PNG and JPEG);
+- clicks, mouse button down and up, drags and scrolling;
+- typing, keys, hotkeys, and key down and up;
+- `run_command` with a timeout, and the file commands;
+- the `/v1/vms` calls to create, list, start, stop, suspend, restart and delete.
+
+Not supported:
+
+- Windows and macOS sandboxes;
+- the current Cua SDK (`cua-sandbox` 0.9.0 and later), which cannot reach this API;
+- the WebSocket API, used by cua-computer before 0.4 and by the TypeScript SDK;
+- clipboard, window management, `launch` and `open`;
+- terminals (PTY) and `/playwright_exec`.
+
+Sizes and regions in create requests are ignored: every desktop is 1280x800.
 
 ## Demo
 
@@ -288,8 +351,8 @@ Four Claude Code agents work at once, each on its own desktop, while the console
 - `shop` buys a backpack but stops at the final button. Take control of it in the console and
   press Finish yourself; the agent notices and confirms the order.
 
-In a test run they found 5 and 6 real bugs, built the spreadsheet, and confirmed the human's
-order, in 42 to 83 s each, for $0.97 in total.
+In a test run, the two QA agents found 5 and 6 real bugs. The other two built the spreadsheet and
+confirmed the human's order. Each agent took 42 to 83 s, and the run cost $0.97 in total.
 
 ## Room and limits
 
@@ -303,27 +366,37 @@ Measured on an Apple M5 with 24 GB:
 | Idle desktop | 0.1% of one core | 200 to 450 MB | about 10 MB |
 | Paused desktop | none | none | about 450 MB |
 
-A desktop is created in 0.5 to 1 s, pauses in about 6 s and resumes in 2 to 3 s with its windows
-intact. Desktops with no activity for 10 minutes are paused automatically; the next action
-resumes them. A new or waking desktop is refused, with advice, when it would leave the computer
-short of memory.
+- **Speed:** a desktop is created in 0.5 to 1 s, pauses in about 6 s and resumes in 2 to 3 s with
+  its windows intact.
+- **Idle desktops:** desktops with no activity for 10 minutes are paused automatically. The next
+  action resumes them.
+- **Memory guard:** a new or waking desktop is refused, with advice, when it would leave the
+  computer short of memory.
 
-On Linux (an AWS c8i.4xlarge with nested virtualization) desktops share even more memory, about
-72 MB of host memory each. smolvm 1.37.7 cannot resume a paused desktop on Linux
+**Linux:** on an AWS c8i.4xlarge with nested virtualization, desktops share even more memory:
+about 72 MB of host memory each. smolvm 1.37.7 cannot resume a paused desktop on Linux
 ([smolvm#2477](https://github.com/smol-machines/smolvm/issues/2477), fixed upstream after
-1.37.7), so there pausing stops the desktop instead (files kept, windows closed) and idle
-desktops keep running; set `ADF_PAUSE=1` with a smolvm that has the fix.
+1.37.7). So there, pausing stops the desktop instead (files kept, windows closed) and idle
+desktops keep running. Set `ADF_PAUSE=1` with a smolvm that has the fix.
 
-On Windows the defaults keep 2 GB free for Windows itself. On a PC with 8 GB of memory and a
-browser open that can leave no room at all; lower `ADF_RESERVE_MB` if you know you have headroom.
+**Windows:**
+
+- **Memory:** the defaults keep 2 GB free for Windows itself. On a PC with 8 GB and a browser open,
+  that can leave no room at all. Lower `ADF_RESERVE_MB` if you know you have headroom; a full
+  desktop needs about 2 GB free.
+- **Guest agent speed**, measured with smolvm 1.35.4:
+  - an exec in 2 ms, where a `smolvm machine exec` takes about 3 s;
+  - a ping round trip in 0.2 ms;
+  - a tunnel at about 160 MiB/s.
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `ADF_DAEMON` | on | `off` runs every command in-process, without the daemon |
 | `ADF_DAEMON_ADDR` | 127.0.0.1:7400 | where the daemon serves its API, MCP and the console |
 | `ADF_DAEMON_TOKEN` | random | the daemon's API token, if you want a fixed one |
-| `ADF_HOME` | per-user folder | adf's folder for the daemon state and activity log (separate fleets, tests) |
-| `ADF_AGENT` | on | `off` drives desktops with one runtime exec per action instead of the guest agent |
+| `ADF_HOME` | per-user folder | adf's folder for the daemon state, activity log and egress rules (separate fleets, tests) |
+| `ADF_AGENT` | on | `off` drives desktops with one runtime exec per action instead of the guest agent (no browser or egress) |
+| `ADF_AGENT_TRANSPORT` | `tcp` on Windows, `exec` elsewhere | how adf reaches guest agents |
 | `ADF_FREEZE_SOURCE` | `1` on Windows | branch desktops from a paused template; `0` or `1` overrides |
 | `ADF_RESERVE_MB` | 2048 | memory always kept free for the computer itself |
 | `ADF_DESKTOP_MB` | 512 | memory budgeted per desktop |
@@ -332,35 +405,44 @@ browser open that can leave no room at all; lower `ADF_RESERVE_MB` if you know y
 | `ADF_PAUSE` | unset | set to `1` to pause on Linux once smolvm can resume there |
 | `ADF_IMAGE` | prebuilt | `build` builds the template from Debian; a URL or file uses that image |
 
-## Build from source
-
-Requires Go 1.25 and smolvm 1.37 or newer. On Windows, run the scripts from Git Bash.
+## Develop
 
 ```sh
-sh scripts/build-agent.sh                                          # the guest agent adf embeds (optional)
-go build -o bin/adf ./cmd/adf                                      # bin/adf.exe on Windows
-go test ./...                                                      # unit tests
+sh scripts/build-agent.sh                                          # the guest agent adf embeds
+go build -o bin/adf ./cmd/adf
+go test ./...                                                      # unit and end-to-end tests
 go test -tags integration -timeout 20m ./tests/integration/ -v    # needs smolvm and a hypervisor
+ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./internal/agentclient -v
 ```
 
-Without `scripts/build-agent.sh`, adf still works, but desktops use one runtime exec per action
-instead of the guest agent. The browser tests run against a local Chrome, Edge or Chromium (set
-`ADF_TEST_CHROME` to pick one) and are skipped when none is found. The repository keeps LF line
-endings on every platform
-(`.gitattributes`), because the embedded shell scripts run inside Linux guests.
+- **Without `scripts/build-agent.sh`:** adf still works, but desktops use one runtime exec per
+  action instead of the guest agent.
+- **Browser tests** run against a local Chrome, Edge or Chromium (set `ADF_TEST_CHROME` to pick
+  one). They are skipped when none is found.
+- **Line endings:** the repository keeps LF on every platform (`.gitattributes`), because the
+  embedded shell scripts run inside Linux guests.
 
-Releases: push a `vX.Y.Z` tag to build archives, publish them and update `Formula/adf.rb`. Push an
-`image-vN` tag (matching `image.Version`) to publish the prebuilt desktop image.
+## Roadmap
+
+1. **Recordings and trajectories**: every action with before-and-after frames, to replay, review
+   or train on.
+2. **Fork any desktop, and profiles**: log in once, then branch many desktops from that state.
+3. **A smolvm HTTP API backend** (`smolvm serve`), so adf stops starting a CLI process for each
+   runtime call.
+4. **A redesigned console.**
 
 ## Repository layout
 
 - `cmd/adf`, `internal/`: the `adf` CLI, daemon, API, MCP server, web console and Cua-compatible server
 - `cmd/adf-agent`, `internal/agent`, `internal/agentproto`, `internal/agentclient`: the guest agent and its protocol
 - `internal/browser`, `internal/cdp`: the Chromium driver (tabs, contexts, snapshots, extraction, fan-out) and its DevTools client
-- `internal/egress`: the egress gateway (rules, rotation, failover, upstream proxies, flows) and, in `egress/proxy`, the local proxy the agent runs
+- `internal/egress`: the egress gateway (rules, rotation, failover, upstream proxies, flows); `egress/proxy`: the local proxy the agent runs
 - `install.ps1`, `install.sh`, `scripts/`, `Formula/`: installers, release build and Homebrew formula
 - `skills/`: the adf skill (`adf skill install` embeds it); `plugin/`, `.claude-plugin/`: the Claude Code plugin
-- `docs/superpowers/plans/`: implementation plans
-- `reports/`, `research_notes/`, `spike/`: research and the runtime evaluation behind the design
+- `docs/`: architecture and implementation plans; `reports/`, `research_notes/`, `spike/`: the upstream research and runtime evaluation behind the design
 
-License: Apache-2.0 (see `LICENSE`).
+## License
+
+Apache-2.0 (see `LICENSE`). adf was created by
+[CodeGeek04](https://github.com/CodeGeek04/agent-desktop-fleet); this fork changes and extends it
+as described above.
