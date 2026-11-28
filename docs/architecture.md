@@ -339,5 +339,5 @@ tests on a PC with 16 GB to confirm them.
 
 ## Next
 
-1. A **redesigned console**, with a recording viewer.
+1. A **recording viewer** in the console.
 2. Run the smolvm API, recordings and the full desktop on macOS and on a PC with 16 GB.

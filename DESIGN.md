@@ -37,8 +37,8 @@ typography:
     lineHeight: 1.2
     fontFeature: "tnum"
 rounded:
-  s: "4px"
-  m: "6px"
+  s: "2px"
+  m: "2px"
 spacing:
   xs: "6px"
   s: "10px"
@@ -97,7 +97,7 @@ The system rejects generic SaaS admin dashboards with identical metric cards and
 A restrained palette: tinted graphite neutrals and three tally colours that each mean exactly one thing.
 
 ### Primary
-- **Tally Amber** (oklch(0.8 0.15 75)): an agent acted on this desktop in the last few seconds. Monitor border with a soft 6px halo, lamp, state text, and the room meter when space runs low.
+- **Tally Amber** (oklch(0.8 0.15 75)): an agent acted on this desktop in the last few seconds. A 1px monitor outline, lamp, state text, and the room meter when space runs low.
 
 ### Secondary
 - **Tally Red** (oklch(0.66 0.2 25)): a person has control (border, pressed button), a recent action failed (lamp, state text, last-action text), the computer is full, or a destructive action is armed.
@@ -134,14 +134,14 @@ A restrained palette: tinted graphite neutrals and three tally colours that each
 
 ## 4. Elevation
 
-Flat by default, separated by tone and 1px lines. The only lifted elements are toasts (a soft shadow, `0 10px 30px` at half opacity of the rack colour), because they float over content. Monitors gain a 2px tally border plus a 6px translucent halo when an agent acts or a person takes control; that is state, not elevation.
+Flat by default, separated by tone and 1px lines. Nothing is lifted with a drop shadow. Toasts float over content but stay flat: a 1px line and a 1px dark edge. Monitors gain a 1px tally line (amber for an agent, red for a person in control) with a 1px dark edge outside it, and no glow; that is state, not elevation.
 
-**The State Is The Shadow Rule.** If something glows, it is because its state changed. Nothing glows at rest.
+**The State Is The Outline Rule.** Only a change of state draws a coloured edge, and it stays 1px. Nothing glows.
 
 ## 5. Components
 
 ### Buttons
-- **Shape:** gently squared corners (4px).
+- **Shape:** near-square corners (2px everywhere).
 - **Default:** Graphite Raised fill, Paper Text, 500 weight, 7px by 13px padding; hover lightens one step, active darkens.
 - **Primary:** Paper Text fill with Graphite Rack text. Used once per view: New desktop, or the Resume and Start buttons inside an overlay.
 - **Pressed toggle:** Take control turns Tally Red and reads Release control.
@@ -149,19 +149,20 @@ Flat by default, separated by tone and 1px lines. The only lifted elements are t
 - **Small:** 13px text, 4px by 10px padding, for quick keys and tile actions.
 
 ### Segmented controls
-- **Style:** a Graphite Panel track with a 1px line and 6px radius; segments are transparent with muted text; the selected segment is Graphite Raised with Paper Text. Counts sit after the label in Ash Faint and disappear when zero.
+- **Style:** a Graphite Panel track with a 1px line and 2px radius; segments are transparent with muted text; the selected segment is Graphite Raised with Paper Text. Counts sit after the label in Ash Faint and disappear when zero.
 
 ### Monitors (signature component)
-- 16:10, Screen Black inside, 4px radius (6px in the focused view), a 1px line edge that strengthens on hover.
-- Tally border: 2px amber or red plus a 6px soft halo.
+- 16:10, Screen Black inside, 2px radius, a 1px line edge that strengthens on hover.
+- Tally outline: a 1px amber or red line with a 1px dark edge outside it; no glow, no halo.
 - Paused and stopped screens turn grayscale and dim behind a scrim overlay that names the state and what happens next.
 - Tile actions (Pause or Resume, Delete) appear on the screen's top-right corner on hover or focus, and stay visible for paused and stopped desktops.
 
 ### Label strip
-- Lamp, name, state text, then metrics right-aligned (CPU and RAM, value in Paper Text, label muted, amber when hot). Below it, the latest action: who, what, and when, with the time right-aligned.
+- Two lines. First: lamp, name (takes the room and ends in an ellipsis; full name on hover), then CPU and RAM right-aligned and never cut (value in Paper Text, label muted, amber when hot). Each tile is a size container: under 320px the figures drop their labels for a dot between the values, under 190px they hide.
+- Second: the state text (amber, red or muted), the latest action, and its age right-aligned.
 
 ### Inputs
-- Graphite Rack fill, 1px line, 4px radius; hover strengthens the line; focus turns it Paper Text; an invalid name turns it red.
+- Graphite Rack fill, 1px line, 2px radius; hover strengthens the line; focus turns it Paper Text; an invalid name turns it red.
 
 ### Room meter
 - An 8px bar of memory in use with a hatched segment at the right for the memory kept free for the computer. It turns amber with room for two or fewer desktops and red when full, with the words beside it saying the same.

@@ -15,8 +15,8 @@ agent inside each desktop takes screenshots, runs input and commands, tunnels to
 proxies the desktop's network, so adf doesn't start a new process on your computer for every
 action. See [docs/architecture.md](docs/architecture.md).
 
-**Status: early development.** Windows 10 and 11 (x64) is the primary platform. macOS (Apple
-silicon) and Linux (KVM) are supported too.
+**Status: early development (0.x releases).** Windows 10 and 11 (x64) is the primary platform.
+macOS (Apple silicon) and Linux (KVM) are supported too.
 
 ## About this fork
 
@@ -42,6 +42,10 @@ fork adds:
   after it, exported as a zip to replay, review or train on.
 - **smolvm through its HTTP API**: the daemon runs `smolvm serve` behind mutual TLS, so runtime
   calls take milliseconds and stdin reaches commands on Windows too.
+- **A redesigned console**, with a demo mode that needs no VMs, and browser tests that drive
+  the real page.
+- **Releases of its own**: versioned builds for Windows, macOS and Linux, the desktop image, and
+  installers that follow each new release.
 
 What has been tested, and what hasn't yet, is listed in
 [docs/architecture.md](docs/architecture.md#tested-and-not-yet-tested). In short, the daemon, guest
@@ -51,7 +55,8 @@ run against a real VM, because a full desktop needs a PC with 16 GB of memory.
 
 ## Install
 
-The installers install this fork's latest release, and smolvm if it is missing:
+The installers download the latest release from this repository, check its SHA-256 checksum, and
+install smolvm if it is missing:
 
 ```powershell
 irm https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.ps1 | iex   # Windows
@@ -61,14 +66,22 @@ irm https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/instal
 curl -fsSL https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.sh | sh   # macOS, Linux
 ```
 
-No release has been published yet, so until then build adf from source as below. The Homebrew
-formula in `Formula/` still installs the upstream release, which lacks the features above.
+- **Updating:** run the installer again. It always takes the newest release; set `ADF_VERSION`
+  (for example `0.2.0`) to install a particular one.
+- **Homebrew** (Apple silicon Macs, Linux):
+  `brew tap ndustywind/adf https://github.com/nDustyWind/agent-desktop-fleet && brew install ndustywind/adf/adf`
+- **Releases** and their notes are on the
+  [releases page](https://github.com/nDustyWind/agent-desktop-fleet/releases); every change is
+  listed in [CHANGELOG.md](CHANGELOG.md).
 
-**1. smolvm and a hypervisor.**
+Then run `adf doctor`, which checks smolvm and hardware virtualization.
+
+### Requirements
 
 - **Windows 10 or 11 (x64):**
-  - Install [smolvm 1.35.4](https://github.com/smol-machines/smolvm/releases/tag/v1.35.4)
-    (`windows-x86_64`). Unzip it and put `smolvm.exe` on your PATH, or pass `--smolvm PATH`.
+  - [smolvm 1.35.4](https://github.com/smol-machines/smolvm/releases/tag/v1.35.4)
+    (`windows-x86_64`), which `install.ps1` installs. To install it yourself, unzip it and put
+    `smolvm.exe` on your PATH, or pass `--smolvm PATH`.
   - Don't use smolvm 1.37.0 to 1.37.7 on Windows: they cannot stop or restart machines
     ([smolvm#2473](https://github.com/smol-machines/smolvm/issues/2473)). `adf doctor` warns
     about them.
@@ -80,18 +93,25 @@ formula in `Formula/` still installs the upstream release, which lacks the featu
     ```
 
 - **macOS (Apple silicon) and Linux (x86_64 or arm64 with KVM: bare metal, or a cloud VM with
-  nested virtualization):** install smolvm 1.37 or newer from
-  [its releases](https://github.com/smol-machines/smolvm).
+  nested virtualization):** smolvm 1.37 or newer from
+  [its releases](https://github.com/smol-machines/smolvm), which `install.sh` installs.
+- **Memory:** about 2 GB free for each full desktop, beyond the 2 GB adf keeps free for the
+  computer itself.
 
-**2. adf**, with Go 1.25 (on Windows, run these in Git Bash):
+### From source
+
+With Go 1.25 (on Windows, run these in Git Bash):
 
 ```sh
 git clone https://github.com/nDustyWind/agent-desktop-fleet
 cd agent-desktop-fleet
 sh scripts/build-agent.sh              # the guest agent, embedded in adf
 go build -o bin/adf ./cmd/adf          # bin/adf.exe on Windows; put it on your PATH
-adf doctor                             # checks smolvm and hardware virtualization
+adf doctor
 ```
+
+To try the console without any of the above, run `adf console --demo`: it shows pretend
+desktops and needs no smolvm or VMs.
 
 ## Quick start
 
@@ -342,9 +362,13 @@ adf console
 
 Opens a local page with every desktop live, its CPU and memory, and the latest agent action.
 
-- A desktop's border turns amber while an agent acts on it.
+- A desktop gets a thin amber outline while an agent acts on it, and a red one while you
+  have control. Its lamp and state text say the same in words.
+- Filter the wall to desktops that are active, asleep or need attention (their last action
+  failed), and pick small, medium or large screens.
 - Click a desktop to watch it closely or follow its activity feed.
 - Press "Take control" to use your own mouse and keyboard on it.
+- It works on phones and tablets too.
 
 Agent actions from every `adf mcp` process (for example, each Claude Code session) show up as
 they happen. The daemon serves the page on 127.0.0.1 only. The link `adf console` prints carries a
@@ -498,14 +522,31 @@ ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./intern
 - **Without `scripts/build-agent.sh`:** adf still works, but desktops use one runtime exec per
   action instead of the guest agent.
 - **Browser tests** run against a local Chrome, Edge or Chromium (set `ADF_TEST_CHROME` to pick
-  one). They are skipped when none is found. The console's browser tests drive the real page against
-  the demo fleet; `docs/console/before/README.md` says how to retake its screenshots.
+  one). They are skipped when none is found, and with `-short`. The console's browser tests
+  drive the real page against the demo fleet. `ADF_UI_SHOTS=/absolute/dir go test
+  ./internal/console -run UIScreenshots` saves pictures of it at phone, tablet and desktop widths.
+- **The console's design rules** are in [DESIGN.md](DESIGN.md).
 - **Line endings:** the repository keeps LF on every platform (`.gitattributes`), because the
   embedded shell scripts run inside Linux guests.
 
+### Releasing
+
+Versions follow [Semantic Versioning](https://semver.org); until 1.0, a minor version may change
+behaviour.
+
+1. Add the version's section to [CHANGELOG.md](CHANGELOG.md) and merge it to `main`.
+2. Tag `main` and push the tag: `git tag -a v0.3.0 -m "adf v0.3.0" && git push origin v0.3.0`.
+3. The release workflow tests and builds adf for every platform, publishes the release with that
+   changelog section as its notes, and updates the Homebrew formula. The installers pick it up
+   at once.
+
+A tag such as `v0.3.0-rc.1` publishes a prerelease, which the installers skip. When the desktop
+image changes, bump `image.Version` in `internal/image/image.go` and push a tag `image-vN` to
+the same commit, which publishes the image that `adf init` downloads.
+
 ## Roadmap
 
-1. **A redesigned console**, with a recording viewer.
+1. **A recording viewer** in the console.
 2. **Verification on more hardware**: the full desktop and Chromium on a PC with 16 GB, and the
    smolvm API on macOS.
 
@@ -515,9 +556,11 @@ ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./intern
 - `cmd/adf-agent`, `internal/agent`, `internal/agentproto`, `internal/agentclient`: the guest agent and its protocol
 - `internal/browser`, `internal/cdp`: the Chromium driver (tabs, contexts, snapshots, extraction, fan-out) and its DevTools client
 - `internal/egress`: the egress gateway (rules, rotation, failover, upstream proxies, flows); `egress/proxy`: the local proxy the agent runs
-- `install.ps1`, `install.sh`, `scripts/`, `Formula/`: installers, release build and Homebrew formula
+- `internal/console`: the web console; `internal/console/demo`: the pretend fleet behind `adf console --demo`
+- `install.ps1`, `install.sh`, `scripts/`, `Formula/`, `.github/workflows/`: installers, release build, Homebrew formula, CI and releases
 - `skills/`: the adf skill (`adf skill install` embeds it); `plugin/`, `.claude-plugin/`: the Claude Code plugin
-- `docs/`: architecture and implementation plans; `reports/`, `research_notes/`, `spike/`: the upstream research and runtime evaluation behind the design
+- `tests/integration/`: end-to-end tests against real smolvm VMs
+- `docs/architecture.md`: how adf works; `DESIGN.md`, `PRODUCT.md`: the console's design and product notes; `CHANGELOG.md`: every release
 
 ## License
 
