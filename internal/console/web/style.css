@@ -15,13 +15,13 @@
   --line-strong: oklch(0.47 0.012 70);
   --text: oklch(0.945 0.006 80);
   --muted: oklch(0.75 0.012 75);
-  --faint: oklch(0.6 0.01 75);
+  --faint: oklch(0.65 0.01 75); /* at least 4.5:1 on --bg and --surface */
   --screen: oklch(0.13 0.004 70);
   --scrim: oklch(0.13 0.004 70 / 0.74);
   --amber: oklch(0.8 0.15 75);
-  --amber-soft: oklch(0.8 0.15 75 / 0.24);
   --red: oklch(0.66 0.2 25);
-  --red-soft: oklch(0.66 0.2 25 / 0.2);
+  /* The 1px dark edge outside an outline, so the line stays crisp against any screen. */
+  --edge: oklch(0.1 0.004 70 / 0.9);
   --green: oklch(0.74 0.15 150);
   --lamp-off: oklch(0.5 0.01 75);
   --on-light: oklch(0.2 0.007 70);
@@ -29,8 +29,9 @@
   --font-label: "Barlow Semi Condensed", "Barlow", system-ui, sans-serif;
   --mono: ui-monospace, "SF Mono", Menlo, monospace;
   --ease: cubic-bezier(0.22, 1, 0.36, 1);
-  --r-s: 4px;
-  --r-m: 6px;
+  /* One small radius everywhere: modern, but reads as a sharp corner. */
+  --r-s: 2px;
+  --r-m: 2px;
   font: 400 15px/1.45 var(--font);
   color: var(--text);
   background: var(--bg);
@@ -119,7 +120,7 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 }
 .brand { font-family: var(--font-label); font-weight: 600; font-size: 22px; text-decoration: none; letter-spacing: 0.01em; }
 .room { display: flex; align-items: center; gap: 12px; }
-.room-meter { position: relative; width: 150px; height: 8px; border-radius: 4px; background: var(--raised); overflow: hidden; }
+.room-meter { position: relative; width: 150px; height: 8px; border-radius: var(--r-s); background: var(--raised); overflow: hidden; }
 .room-used { position: absolute; inset: 0 auto 0 0; width: 0; background: var(--muted); transition: width 400ms var(--ease), background-color 200ms; }
 .room-reserve { position: absolute; inset: 0 0 0 auto; width: 0; background: repeating-linear-gradient(135deg, var(--faint) 0 2px, transparent 2px 5px); }
 .room[data-level="low"] .room-used { background: var(--amber); }
@@ -139,7 +140,7 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .toolbar-note { margin: 0 0 0 auto; display: flex; flex-wrap: wrap; gap: 4px 18px; color: var(--faint); font-size: 13.5px; }
 
 /* Wall of monitors */
-.wall { --tile: 300px; display: grid; grid-template-columns: repeat(auto-fill, minmax(var(--tile), 1fr)); gap: 30px 22px; padding: 20px 24px 48px; }
+.wall { --tile: 300px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(var(--tile), 100%), 1fr)); /* never wider than the screen */ gap: 30px 22px; padding: 20px 24px 48px; }
 .wall[data-size="s"] { --tile: 220px; gap: 24px 16px; }
 .wall[data-size="l"] { --tile: 440px; }
 .tile { min-width: 0; }
@@ -159,8 +160,9 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .monitor img { display: block; width: 100%; height: 100%; object-fit: contain; }
 .monitor img:not([src]) { visibility: hidden; }
 .monitor.stale img { opacity: 0.4; }
-.tile[data-tally="agent"] .monitor, .monitor[data-tally="agent"] { box-shadow: 0 0 0 2px var(--amber), 0 0 0 6px var(--amber-soft); }
-.tile[data-tally="human"] .monitor, .monitor[data-tally="human"] { box-shadow: 0 0 0 2px var(--red), 0 0 0 6px var(--red-soft); }
+/* Who is acting: a 1px coloured line and a 1px dark edge outside it. No glow. */
+.tile[data-tally="agent"] .monitor, .monitor[data-tally="agent"] { box-shadow: 0 0 0 1px var(--amber), 0 0 0 2px var(--edge); }
+.tile[data-tally="human"] .monitor, .monitor[data-tally="human"] { box-shadow: 0 0 0 1px var(--red), 0 0 0 2px var(--edge); }
 .tile[data-state="paused"] .monitor img, .tile[data-state="stopped"] .monitor img,
 .monitor[data-state="paused"] img, .monitor[data-state="stopped"] img { filter: grayscale(1) brightness(0.6); }
 .overlay {
@@ -175,23 +177,34 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .monitor.big .overlay strong { font-size: 24px; }
 .monitor.big .overlay span { font-size: 15px; }
 
-/* Label strip under each monitor */
+/* Label under each monitor, two lines. Line 1: lamp, name (takes the room, ends in an
+   ellipsis) and CPU/RAM (never cut). Line 2: state, latest action, how long ago. Each tile
+   is a size container, so the figures compact on narrow tiles whatever the wall size. */
+.tile { container-type: inline-size; }
 .umd { display: flex; align-items: center; gap: 8px; margin-top: 10px; min-width: 0; font-family: var(--font-label); }
-.umd .name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 17px; text-decoration: none; }
+.umd .name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; font-size: 17px; text-decoration: none; }
 .umd .name:hover { text-decoration: underline; text-underline-offset: 3px; }
-.umd .state-text { flex: none; color: var(--muted); font-weight: 500; font-size: 14px; }
-.tile[data-tally="agent"] .state-text { color: var(--amber); }
-.tile[data-tally="human"] .state-text, .tile[data-cond="error"] .state-text { color: var(--red); }
-.metrics { margin-left: auto; display: flex; gap: 12px; min-width: 0; overflow: hidden; color: var(--muted); font: 500 13.5px/1.2 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.metrics { display: flex; align-items: baseline; gap: 10px; color: var(--muted); font: 500 13.5px/1.2 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.umd .metrics { flex: none; }
 .metrics b { color: var(--text); font-weight: 500; }
 .metrics .hot b { color: var(--amber); }
-.wall[data-size="s"] .metrics { display: none; }
+.metrics .sep { display: none; color: var(--faint); }
+@container (max-width: 320px) {
+  .umd .metrics { gap: 5px; }
+  .umd .metrics .k { display: none; }
+  .umd .metrics .sep { display: inline; }
+}
+@container (max-width: 190px) { .umd .metrics { display: none; } }
 
-.last { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 4px 0 0; color: var(--muted); font-size: 13.5px; white-space: nowrap; overflow: hidden; }
-.last .who { flex: none; color: var(--faint); }
-.last .what { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.last { display: flex; align-items: baseline; gap: 6px; min-width: 0; margin: 4px 0 0; color: var(--muted); font-size: 13.5px; white-space: nowrap; }
+.last .state-text { flex: none; color: var(--muted); font-family: var(--font-label); font-weight: 500; font-size: 14px; }
+.last .state-text + .what::before { content: "·"; margin-right: 6px; color: var(--faint); }
+.last .what { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--text); }
+.last .what.none { color: var(--faint); }
 .last .when { flex: none; margin-left: auto; padding-left: 8px; color: var(--faint); font-variant-numeric: tabular-nums; }
 .last.failed .what { color: var(--red); }
+.tile[data-tally="agent"] .state-text { color: var(--amber); }
+.tile[data-tally="human"] .state-text, .tile[data-cond="error"] .state-text { color: var(--red); }
 /* Actions sit on the screen's top corner, shown on hover or focus, so the label strip keeps its width. */
 .tile { position: relative; }
 .tile-actions { position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; gap: 6px; opacity: 0; transition: opacity 150ms var(--ease); }
@@ -227,7 +240,7 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .focus-body { display: grid; grid-template-columns: minmax(0, 1fr) 340px; gap: 22px; align-items: start; }
 .monitor.big { border-radius: var(--r-m); }
 .monitor.big[data-tally="human"] { cursor: crosshair; }
-.monitor.big:focus-visible { outline: 2px solid var(--text); outline-offset: 6px; }
+.monitor.big:focus-visible { outline: 1px solid var(--text); outline-offset: 3px; } /* keys go to the desktop */
 .stage-meta { margin: 10px 0 0; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
 
 .control-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-top: 14px; padding: 12px 14px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r-m); }
@@ -240,33 +253,32 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
 .feed-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .feed h2 { font-size: 18px; }
 .feed ol { list-style: none; margin: 0; padding: 0; }
-.feed li { display: grid; grid-template-columns: auto 1fr auto; gap: 2px 10px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
+/* Each entry: the action with its age on the right, then who and how long it took. */
+.feed li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 12px; padding: 9px 0; border-top: 1px solid var(--line); font-size: 14px; }
 .feed li.none { display: block; color: var(--muted); }
-.feed time, .feed .dur { color: var(--faint); font-variant-numeric: tabular-nums; }
-.feed .what { font-weight: 500; overflow-wrap: anywhere; }
-.feed .who { grid-column: 2 / -1; color: var(--faint); font-size: 13px; }
-.feed .err { grid-column: 2 / -1; color: var(--red); overflow-wrap: anywhere; }
+.feed time { color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.feed .what { font-weight: 500; overflow-wrap: break-word; word-break: break-word; }
+.feed .meta { grid-column: 1 / -1; color: var(--faint); font-size: 13px; font-variant-numeric: tabular-nums; }
+.feed .err { grid-column: 1 / -1; color: var(--red); overflow-wrap: anywhere; }
 
-/* Toasts */
-.toasts { position: fixed; left: 24px; bottom: 24px; z-index: 10; display: grid; gap: 8px; max-width: min(90vw, 56ch); }
-.toast { margin: 0; padding: 10px 14px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-m); box-shadow: 0 10px 30px oklch(0.1 0.005 70 / 0.5); animation: rise 220ms var(--ease); }
-.toast.error { border-color: var(--red); }
-@keyframes rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+/* Toasts: a flat note with a 1px edge; errors get a red line on the left. */
+.toasts { position: fixed; left: 24px; bottom: 24px; z-index: 10; display: grid; gap: 6px; max-width: min(calc(100vw - 32px), 56ch); }
+.toast { margin: 0; padding: 9px 12px; background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--r-s); box-shadow: 0 0 0 1px var(--edge); font-size: 14px; animation: fade 150ms var(--ease); }
+.toast.error { border-left: 3px solid var(--red); }
+@keyframes fade { from { opacity: 0; } to { opacity: 1; } }
 
+/* Narrower windows: the header takes two rows (room and counts, then New desktop). */
 @media (max-width: 1100px) {
   .bar { flex-wrap: wrap; gap: 10px 20px; }
+  .room { flex: 1 1 auto; min-width: 0; }
+  .room-meter { flex: 1 1 60px; max-width: 150px; }
+  .counts { margin-left: auto; }
   .create { margin-left: 0; flex: 1 1 100%; }
   .create input { flex: 1; width: auto; }
-  .counts { margin-left: auto; }
 }
 @media (max-width: 900px) {
-  .bar { padding: 10px 16px; }
-  .room { flex: 1 1 100%; flex-wrap: wrap; gap: 6px 12px; }
-  .room-meter { flex: 1 1 100%; }
-  .room-text { flex-wrap: wrap; gap: 2px 14px; white-space: normal; }
-  .room-text span { white-space: nowrap; }
-  .toolbar .seg { max-width: 100%; overflow-x: auto; }
-  .counts { margin-left: 0; }
+  .bar { padding: 10px 16px; gap: 10px 16px; }
+  .room-text { gap: 2px 12px; }
   .toolbar { padding: 14px 16px 0; }
   .toolbar-note { margin-left: 0; }
   .wall { padding: 16px 16px 40px; --tile: 240px; }
@@ -274,6 +286,21 @@ input:invalid:not(:placeholder-shown) { border-color: var(--red); }
   .focus-body { grid-template-columns: 1fr; }
   .feed { max-height: none; }
   .actions { margin-left: 0; }
+}
+/* Phones: the header scrolls away, filters wrap to two rows, and the size buttons go (the
+   wall is one column at any size). */
+@media (max-width: 600px) {
+  .bar { position: static; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 10px 12px; }
+  .brand { grid-column: 1; grid-row: 1; }
+  .counts { grid-column: 2; grid-row: 1; justify-self: end; margin: 0; gap: 12px; }
+  .room { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr; gap: 6px; }
+  .room-meter { width: 100%; max-width: none; }
+  .room-text { flex-wrap: wrap; white-space: normal; }
+  .create { grid-column: 1 / -1; }
+  #filters { display: grid; grid-template-columns: 1fr 1fr; width: 100%; }
+  #filters button { text-align: left; }
+  #sizes { display: none; }
+  .toasts { left: 16px; bottom: 16px; }
 }
 
 @media (prefers-reduced-motion: reduce) {

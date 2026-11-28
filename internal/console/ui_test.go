@@ -448,8 +448,61 @@ func TestUIActivityFeedUpdatesLive(t *testing.T) {
 	u.noErrors()
 }
 
-// TestUIScreenshots saves pictures of the console at phone, tablet and desktop widths in
-// light and dark, as a baseline for the redesign: ADF_UI_SHOTS=DIR go test -run UIScreenshots.
+// longName is as long as a desktop name can be.
+const longName = "checkout-flow-regression-test-eu-west-01"
+
+// TestUITileLabelsFit checks that no tile's name, figures or latest action runs past the
+// tile's edge, and that the page never scrolls sideways, at every width and wall size.
+func TestUITileLabelsFit(t *testing.T) {
+	if len(longName) != 40 {
+		t.Fatalf("longName has %d characters", len(longName))
+	}
+	f := sampleFleet(0)
+	f.Seed(map[string]string{longName: "running"})
+	u := newUI(t, f, 1440, 900)
+	u.log.Record(activity.Event{Time: time.Now(), Desktop: longName, Source: activity.SourceAgent, Action: "navigate",
+		Detail: "https://example.com/a/very/long/path/that/does/not/fit/on/one/line", OK: true, DurationMS: 812})
+	u.log.Record(activity.Event{Time: time.Now(), Desktop: "scraper-2", Source: activity.SourceAgent, Action: "click",
+		Detail: "(88, 120)", OK: false, Error: "element not found"})
+
+	// Every element of every label must end inside its tile, and the figures must not be
+	// cut: visible means wholly visible.
+	const check = `(() => {
+	  const bad = [];
+	  if (document.documentElement.scrollWidth > innerWidth) bad.push("page scrolls sideways: " + document.documentElement.scrollWidth + " > " + innerWidth);
+	  for (const tile of document.querySelectorAll("#wall .tile")) {
+	    if (tile.hidden) continue;
+	    const edge = tile.getBoundingClientRect().right + 0.5;
+	    for (const e of tile.querySelectorAll(".umd > *, .last > *, .metrics *")) {
+	      const r = e.getBoundingClientRect();
+	      if (r.width > 0 && r.right > edge) bad.push(tile.dataset.name + ": " + e.className + " ends at " + Math.round(r.right) + ", past " + Math.round(edge));
+	    }
+	    const m = tile.querySelector(".umd .metrics");
+	    if (m.offsetWidth > 0 && m.scrollWidth > m.clientWidth) bad.push(tile.dataset.name + ": figures are cut");
+	  }
+	  return bad;
+	})()`
+	for _, s := range []struct{ w, h int }{{390, 844}, {600, 900}, {820, 1180}, {1100, 800}, {1440, 900}, {1920, 1080}} {
+		for _, size := range []string{"s", "m", "l"} {
+			u.emulate(browser.EmulateRequest{Width: s.w, Height: s.h})
+			u.click(fmt.Sprintf(`[data-size=%q]`, size))
+			u.waitFor(`document.querySelector('` + tile(longName) + ` .metrics b') && document.querySelector('` + tile(longName) + ` .last .what')`)
+			var bad []string
+			u.eval(check, &bad)
+			if len(bad) > 0 {
+				t.Errorf("at %dx%d, size %s:\n  %s", s.w, s.h, size, strings.Join(bad, "\n  "))
+			}
+		}
+	}
+	// The full name is a hover away.
+	if got := u.str(`document.querySelector('` + tile(longName) + ` .name').title`); got != longName {
+		t.Errorf("name title = %q", got)
+	}
+	u.noErrors()
+}
+
+// TestUIScreenshots saves pictures of the console at phone, tablet and desktop widths:
+// ADF_UI_SHOTS=DIR go test -run UIScreenshots, with DIR an absolute path.
 func TestUIScreenshots(t *testing.T) {
 	dir := os.Getenv("ADF_UI_SHOTS")
 	if dir == "" {
@@ -470,42 +523,61 @@ func TestUIScreenshots(t *testing.T) {
 		if !empty {
 			f.Seed(demo.Sample)
 			for i, w := range []string{"search flights to lisbon", "add to cart"} {
-				_ = f.Computer([]string{"research", "checkout-test"}[i]).Type(context.Background(), w)
+				_ = f.Computer([]string{"research", "checkout-flow-regression-test"}[i]).Type(demo.AsAgent(context.Background()), w)
 			}
 		}
 		u := newUI(t, f, 1440, 900)
 		if !empty {
 			now := time.Now()
+			// The agents' latest actions are dated a little ahead, so their desktops stay "Agent
+			// acting" through every shot; the page shows them as "just now".
+			soon := now.Add(2 * time.Minute)
 			u.log.Record(activity.Event{Time: now.Add(-40 * time.Second), Desktop: "research", Source: activity.SourceAgent, Action: "navigate", Detail: "https://example.com/flights", OK: true, DurationMS: 812})
-			u.log.Record(activity.Event{Time: now.Add(-2 * time.Second), Desktop: "research", Source: activity.SourceAgent, Action: "type_text", Detail: "24 characters", OK: true, DurationMS: 140})
-			u.log.Record(activity.Event{Time: now.Add(-3 * time.Second), Desktop: "checkout-test", Source: activity.SourceAgent, Action: "click", Detail: "(912, 604)", OK: true, DurationMS: 35})
+			u.log.Record(activity.Event{Time: soon, Desktop: "research", Source: activity.SourceAgent, Action: "type_text", Detail: "24 characters", OK: true, DurationMS: 140})
+			u.log.Record(activity.Event{Time: soon, Desktop: "checkout-flow-regression-test", Source: activity.SourceAgent, Action: "click", Detail: "(912, 604)", OK: true, DurationMS: 35})
 			u.log.Record(activity.Event{Time: now.Add(-20 * time.Second), Desktop: "scraper-2", Source: activity.SourceAgent, Action: "click", Detail: "(88, 120)", OK: false, Error: "element not found: #next", DurationMS: 5003})
 		}
-		views := []struct{ name, hash, ready string }{{"wall", "", `document.querySelectorAll("#wall .tile").length === 6 && [...document.querySelectorAll('#wall .tile[data-state="running"] img')].every(i => i.naturalWidth > 0)`}}
+		// then runs after the view is ready, such as to take control or show a note.
+		type view struct {
+			name, hash, ready, then, ready2 string
+			window                          bool // the window only, not the full page: notes are fixed to it
+		}
+		wallReady := `document.querySelectorAll("#wall .tile").length === 6 && [...document.querySelectorAll('#wall .tile[data-state="running"] img')].every(i => i.naturalWidth > 0) && document.querySelector('#wall .tile[data-state="running"] .metrics b')`
+		focusReady := `document.getElementById("focus-screen").naturalWidth > 0 && document.querySelectorAll("#feed li").length >= 2`
+		views := []view{
+			{name: "wall", ready: wallReady},
+			{name: "notes", ready: wallReady, window: true, then: `toast("Paused inbox. It uses no memory until the next action."); ` +
+				`toast("Not enough room on this computer: pause or delete a desktop first", "error")`},
+			{name: "focus", hash: "#/d/research", ready: focusReady},
+			{name: "control", hash: "#/d/research", ready: focusReady, then: `document.getElementById("control-btn").click()`,
+				ready2: `!document.getElementById("control-bar").hidden`},
+			{name: "wall-small", ready: wallReady, then: `document.querySelector('[data-size="s"]').click()`},
+		}
 		if empty {
-			views = []struct{ name, hash, ready string }{{"empty", "", `!document.getElementById("empty").hidden && document.getElementById("room-free").textContent.includes("free")`}}
-		} else {
-			views = append(views, struct{ name, hash, ready string }{"focus", "#/d/research",
-				`document.getElementById("focus-screen").naturalWidth > 0 && document.querySelectorAll("#feed li").length >= 2`})
+			views = []view{{name: "empty", ready: `!document.getElementById("empty").hidden && document.getElementById("room-free").textContent.includes("free")`}}
 		}
 		for _, v := range views {
 			for _, s := range sizes {
-				for _, scheme := range []string{"light", "dark"} {
-					// The page loads screens only for tiles in view, so load them all in a tall
-					// window first; the full-page shot then shows every one.
-					u.emulate(browser.EmulateRequest{Width: s.w, Height: 6000, Mobile: s.mobile, ColorScheme: scheme})
-					u.open(u.url + v.hash)
-					u.waitFor(v.ready)
-					u.emulate(browser.EmulateRequest{Width: s.w, Height: s.h, Mobile: s.mobile, ColorScheme: scheme})
-					time.Sleep(300 * time.Millisecond) // let images paint
-					png, err := u.m.Screenshot(u.ctx(), uiDesktop, u.tab, browser.ScreenshotRequest{Format: "jpeg", Quality: 82, FullPage: true})
-					if err != nil {
-						t.Fatal(err)
-					}
-					name := fmt.Sprintf("%s-%s-%s.jpg", v.name, s.name, scheme)
-					if err := os.WriteFile(filepath.Join(dir, name), png, 0o644); err != nil {
-						t.Fatal(err)
-					}
+				// The page loads screens only for tiles in view, so load them all in a tall
+				// window first; the full-page shot then shows every one.
+				u.emulate(browser.EmulateRequest{Width: s.w, Height: 6000, Mobile: s.mobile, ColorScheme: "dark"})
+				u.open(u.url + v.hash)
+				u.waitFor(v.ready)
+				if v.then != "" {
+					u.eval(v.then, nil)
+				}
+				if v.ready2 != "" {
+					u.waitFor(v.ready2)
+				}
+				u.emulate(browser.EmulateRequest{Width: s.w, Height: s.h, Mobile: s.mobile, ColorScheme: "dark"})
+				time.Sleep(1200 * time.Millisecond) // let images paint and the frame rate settle
+				shot, err := u.m.Screenshot(u.ctx(), uiDesktop, u.tab, browser.ScreenshotRequest{Format: "jpeg", Quality: 82, FullPage: !v.window})
+				if err != nil {
+					t.Fatal(err)
+				}
+				name := fmt.Sprintf("%s-%s.jpg", v.name, s.name)
+				if err := os.WriteFile(filepath.Join(dir, name), shot, 0o644); err != nil {
+					t.Fatal(err)
 				}
 			}
 		}

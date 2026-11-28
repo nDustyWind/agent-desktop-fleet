@@ -104,15 +104,20 @@ function condition(d) {
   return { key: "ready", lamp: "ready", text: "Ready", tally: "" };
 }
 
+// CPU and RAM. The "CPU" and "RAM" words (.k) drop on narrow tiles, where a dot (.sep)
+// separates the two numbers instead; see the container queries in style.css.
 function renderMetrics(node, d) {
   node.replaceChildren();
+  node.title = "";
   if (!d || d.state !== "running" || !d.stats) return;
   const cpu = el("span", d.stats.cpu_percent >= 150 ? "hot" : "");
-  cpu.append("CPU ", el("b", "", Math.round(d.stats.cpu_percent) + "%"));
+  cpu.append(el("span", "k", "CPU "), el("b", "", Math.round(d.stats.cpu_percent) + "%"));
   const ram = el("span", d.stats.mem_used_bytes / d.stats.mem_total_bytes > 0.9 ? "hot" : "");
-  ram.append("RAM ", el("b", "", fmtBytes(d.stats.mem_used_bytes)));
-  ram.title = `${fmtBytes(d.stats.mem_used_bytes)} of ${fmtBytes(d.stats.mem_total_bytes)} in use`;
-  node.append(cpu, ram);
+  ram.append(el("span", "k", "RAM "), el("b", "", fmtBytes(d.stats.mem_used_bytes)));
+  const sep = el("span", "sep", "·");
+  sep.setAttribute("aria-hidden", "true");
+  node.title = `CPU ${Math.round(d.stats.cpu_percent)}%, RAM ${fmtBytes(d.stats.mem_used_bytes)} of ${fmtBytes(d.stats.mem_total_bytes)}`;
+  node.append(cpu, sep, ram);
 }
 
 function setOverlay(node, d, withAction) {
@@ -234,6 +239,7 @@ function makeTile(name) {
   const nameLink = node.querySelector(".name");
   nameLink.href = href;
   nameLink.textContent = name;
+  nameLink.title = name; // long names end in an ellipsis
   node.querySelector("img").alt = `Screen of ${name}`;
   node.querySelector('[data-act="sleep"]').addEventListener("click", () => sleepOrWake(name));
   armDelete(node.querySelector('[data-act="delete"]'), name);
@@ -247,20 +253,23 @@ function updateTile(tile, d) {
   node.dataset.tally = c.tally;
   node.dataset.cond = c.key;
   node.querySelector(".lamp").dataset.state = c.lamp;
-  node.querySelector(".state-text").textContent = c.text;
   renderMetrics(node.querySelector(".metrics"), d);
   setOverlay(node.querySelector(".overlay"), d, false);
 
+  // Second line: the state, then the latest action and how long ago.
   const last = node.querySelector(".last");
-  last.replaceChildren();
+  last.replaceChildren(el("span", "state-text", c.text));
   const e = state.lastEvent.get(d.name);
   if (e) {
-    last.append(el("span", "who", who(e)), el("span", "what", describe(e)), el("span", "when", ago(Date.parse(e.time))));
+    // "Agent acting" already says who acted.
+    const what = (c.key === "agent" ? "" : who(e) + " ") + describe(e);
+    last.append(el("span", "what", what), el("span", "when", ago(Date.parse(e.time))));
     last.classList.toggle("failed", !e.ok);
-    last.title = e.ok ? describe(e) : `${describe(e)}: ${e.error || "failed"}`;
+    last.title = e.ok ? `${who(e)}: ${describe(e)}` : `${who(e)}: ${describe(e)}: ${e.error || "failed"}`;
   } else {
-    last.append(el("span", "who", d.state === "creating" ? "Starting up" : "No activity yet"));
+    if (d.state !== "creating") last.append(el("span", "what none", "No activity yet"));
     last.classList.remove("failed");
+    last.title = "";
   }
 
   const sleep = node.querySelector('[data-act="sleep"]');
@@ -407,9 +416,11 @@ function renderFeed() {
     .reverse();
   const rows = items.map((e) => {
     const li = el("li");
-    const time = el("time", "", new Date(e.time).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }));
+    // How long ago, like the tiles; the exact time is on hover and kept fresh by ageFeed.
+    const time = el("time", "", ago(Date.parse(e.time)));
     time.dateTime = e.time;
-    li.append(time, el("span", "what", describe(e)), el("span", "dur", e.duration_ms + " ms"), el("span", "who", who(e)));
+    time.title = new Date(e.time).toLocaleString();
+    li.append(el("span", "what", describe(e)), time, el("span", "meta", `${who(e)} · ${e.duration_ms} ms`));
     if (!e.ok) li.append(el("span", "err", e.error || "Failed"));
     return li;
   });
@@ -739,6 +750,13 @@ async function refreshActivity() {
 function renderAll() {
   renderWall();
   renderFocus();
+  ageFeed();
+}
+
+// Feed times age in place, without rebuilding the list under the pointer.
+function ageFeed() {
+  if (!state.focus) return;
+  for (const t of $("feed").querySelectorAll("time")) t.textContent = ago(Date.parse(t.dateTime));
 }
 
 function every(ms, fn) {

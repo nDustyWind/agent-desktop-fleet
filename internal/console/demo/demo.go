@@ -79,7 +79,7 @@ func (f *Fleet) Seed(states map[string]string) {
 
 // Sample is a mixed fleet for trying the console.
 var Sample = map[string]string{
-	"research": "running", "checkout-test": "running", "scraper-1": "running", "scraper-2": "running",
+	"research": "running", "checkout-flow-regression-test": "running", "scraper-1": "running", "scraper-2": "running",
 	"inbox": "paused", "billing-report": "stopped",
 }
 
@@ -472,17 +472,17 @@ func (f *Fleet) RunAgents(ctx context.Context, rec activity.Recorder, every time
 		case 0, 1:
 			x, y := 140+rand.IntN(1000), 110+rand.IntN(520)
 			action, detail = "click", fmt.Sprintf("(%d, %d)", x, y)
-			err = act.Click(agentCtx(ctx), x, y, computer.Left)
+			err = act.Click(AsAgent(ctx), x, y, computer.Left)
 		case 2:
 			w := words[rand.IntN(len(words))] + " "
 			action, detail = "type_text", fmt.Sprintf("%d characters", len(w))
-			err = act.Type(agentCtx(ctx), w)
+			err = act.Type(AsAgent(ctx), w)
 		case 3:
 			action, detail = "scroll", "down 3"
-			err = act.Scroll(agentCtx(ctx), 640, 400, computer.ScrollDown, 3)
+			err = act.Scroll(AsAgent(ctx), 640, 400, computer.ScrollDown, 3)
 		default:
 			action = "screenshot"
-			_, err = act.ScreenshotJPEG(agentCtx(ctx), 60)
+			_, err = act.ScreenshotJPEG(AsAgent(ctx), 60)
 		}
 		if rand.IntN(25) == 0 { // now and then, a failure for the feed to show
 			err = errors.New("element not found: #checkout")
@@ -500,6 +500,8 @@ func (f *Fleet) RunAgents(ctx context.Context, rec activity.Recorder, every time
 
 type agentKey struct{}
 
-func agentCtx(ctx context.Context) context.Context { return context.WithValue(ctx, agentKey{}, true) }
+// AsAgent marks actions taken with ctx as an agent's: the screen says AGENT and draws its clicks
+// in the desktop's colour, rather than YOU and white.
+func AsAgent(ctx context.Context) context.Context { return context.WithValue(ctx, agentKey{}, true) }
 
 func byAgent(ctx context.Context) bool { return ctx.Value(agentKey{}) != nil }
