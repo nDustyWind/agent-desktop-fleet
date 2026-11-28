@@ -3,12 +3,13 @@
 package browsertest
 
 import (
-	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -69,10 +70,14 @@ func Start(bin string) (*Browser, error) {
 		"--no-first-run", "--no-default-browser-check", "--disable-gpu", "--disable-extensions",
 		"--disable-background-timer-throttling", "--disable-renderer-backgrounding",
 		"--disable-features=Translate,msEdgeSidebarV2,EdgeCollections", "about:blank"}
-	if runtime.GOOS == "linux" && os.Geteuid() == 0 {
+	// Chromium's sandbox needs user namespaces, which root lacks and which recent Ubuntu,
+	// including GitHub's runners, keeps from unprivileged users. The tests load only local pages.
+	if runtime.GOOS == "linux" && (os.Geteuid() == 0 || os.Getenv("CI") != "") {
 		args = append(args, "--no-sandbox")
 	}
 	cmd := exec.Command(bin, args...)
+	var stderr tailBuffer
+	cmd.Stderr = &stderr
 	if err := cmd.Start(); err != nil {
 		_ = os.RemoveAll(dir)
 		return nil, err
@@ -93,7 +98,7 @@ func Start(bin string) (*Browser, error) {
 		time.Sleep(50 * time.Millisecond)
 	}
 	b.Stop()
-	return nil, errors.New("the browser did not open its DevTools port")
+	return nil, fmt.Errorf("the browser did not open its DevTools port; it said: %s", strings.TrimSpace(stderr.String()))
 }
 
 // Stop kills the browser and removes its profile.
@@ -106,4 +111,26 @@ func (b *Browser) Stop() {
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
+}
+
+// tailBuffer keeps the last 4 KB written to it, for the browser's error output.
+type tailBuffer struct {
+	mu  sync.Mutex
+	buf []byte
+}
+
+func (t *tailBuffer) Write(p []byte) (int, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.buf = append(t.buf, p...)
+	if len(t.buf) > 4096 {
+		t.buf = t.buf[len(t.buf)-4096:]
+	}
+	return len(p), nil
+}
+
+func (t *tailBuffer) String() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return string(t.buf)
 }
