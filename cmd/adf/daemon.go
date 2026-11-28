@@ -43,6 +43,9 @@ func daemonCommand(a *app) *cobra.Command {
 				cfg.Pool = pool
 			}
 			cfg.Egress = a.eg
+			if os.Getenv("ADF_SMOLVM_API") != "0" {
+				cfg.Smolvm = a.rt
+			}
 			if exe, err := os.Executable(); err == nil {
 				cfg.AdfPath = exe
 			}
@@ -94,6 +97,11 @@ func daemonCommand(a *app) *cobra.Command {
 			fmt.Fprintf(out, "adf daemon %s, pid %d, on %s, up %s\n", info.Version, info.PID, info.OS, time.Since(started).Round(time.Second))
 			fmt.Fprintf(out, "API:     %s/v1\nMCP:     %s (Authorization: Bearer token from %s)\nConsole: %s\n",
 				c.BaseURL, info.MCPURL, dir, info.ConsoleURL)
+			if info.SmolvmAPI {
+				fmt.Fprintln(out, "Runtime: smolvm HTTP API (mutual TLS, loopback)")
+			} else {
+				fmt.Fprintln(out, "Runtime: smolvm CLI (ADF_SMOLVM_API=0, or the API is not up; see smolvm-api/serve.log)")
+			}
 			if !info.AgentEmbedded {
 				fmt.Fprintln(out, "Guest agent: not built into this adf, so desktops use the slower exec path")
 			}

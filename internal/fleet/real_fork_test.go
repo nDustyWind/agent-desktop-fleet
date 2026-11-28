@@ -19,6 +19,8 @@ import (
 // child. It uses alpine rather than the desktop image, so it runs on small PCs.
 //
 //	ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealFork ./internal/fleet -v
+//
+// ADF_TEST_SMOLVM_API=1 runs it through smolvm's HTTP API instead of the CLI.
 func TestRealForkAndProfile(t *testing.T) {
 	bin := os.Getenv("ADF_SMOLVM")
 	if bin == "" {
@@ -27,6 +29,14 @@ func TestRealForkAndProfile(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	rt := smolvm.New(bin, runner.Exec{})
+	if os.Getenv("ADF_TEST_SMOLVM_API") == "1" { // through `smolvm serve`, as the daemon does
+		srv := &smolvm.Server{Bin: bin, Dir: t.TempDir(), Log: t.Logf}
+		if err := srv.Start(ctx); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = srv.Close() })
+		rt.API = srv.API
+	}
 	m := NewManager(rt, nil)
 	m.Forkable, m.FreezeSource = true, runtime.GOOS == "windows"
 	m.Log = testLog{t}

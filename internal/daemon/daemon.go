@@ -37,6 +37,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/mcpserver"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/recording"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
 // DefaultAddr is where the daemon listens unless told otherwise.
@@ -57,6 +58,9 @@ type Config struct {
 	AdfPath   string // shown in the console's empty state
 	Dir       string // state directory; empty means Dir()
 	Log       io.Writer
+	// Smolvm, when set, is the runtime client to give a `smolvm serve` API: the daemon starts
+	// the server once it holds the lock, and the client uses it while it is up.
+	Smolvm *smolvm.Client
 	// Ready, when set, is called once the daemon serves.
 	Ready func(State)
 }
@@ -82,6 +86,9 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	defer lock.Close()
+	if cfg.Smolvm != nil {
+		defer startSmolvmAPI(ctx, cfg)()
+	}
 
 	token := cfg.Token
 	if token == "" {
@@ -145,6 +152,7 @@ func Run(ctx context.Context, cfg Config) error {
 			PauseUnsupported: m.PauseUnsupported, FreezeSource: m.FreezeSource,
 			ConsoleURL: base + "/?t=" + consoleToken, MCPURL: base + "/mcp",
 			StartedAt: started.UTC().Format(time.RFC3339), AgentEmbedded: agentbin.Available(),
+			SmolvmAPI: cfg.Smolvm != nil && cfg.Smolvm.API.Up(),
 		}
 	}
 	apiOpts := api.ServerOptions{

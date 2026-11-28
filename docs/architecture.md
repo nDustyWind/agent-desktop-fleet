@@ -79,6 +79,39 @@ in adf) runs once per desktop and keeps one connection:
   next prebuilt image bakes it in (`internal/image/Dockerfile` now builds from the repository
   root).
 
+## The smolvm API
+
+The daemon runs `smolvm serve` and reaches smolvm through its HTTP API, instead of starting a CLI
+process for each call (`internal/smolvm/server.go`, `api.go`). Commands run without the daemon
+(`ADF_DAEMON=off`) still use the CLI.
+
+- **What goes through it:** machine lists, start, stop, pause, resume, branch, delete, and execs,
+  including execs with stdin (the CLI does not forward stdin on Windows) and detached ones. The
+  CLI still creates machines, sets labels, reads stats, copies files and changes egress, which the
+  API does not cover or which take labels.
+- **Labels:** the API does not report labels, and adf finds desktops by label. The client keeps
+  the labels from the CLI's last list and uses them for API lists. Every change adf makes forgets
+  the machine's entry, a machine it has not seen sends the next list to the CLI, and the labels
+  are refreshed at least every 30 s (`labels.go`).
+- **Security:** the API has no authentication of its own, allows browser origins on localhost by
+  default, and accepts any `Host` header, so a web page could reach it through DNS rebinding. On
+  Windows it cannot listen on a Unix socket. So adf runs it with mutual TLS: a new CA, server
+  certificate and client certificate at every start, the server requires the client certificate
+  (`--mtls-client-cn adf`), and the CA's and client's keys never touch the disk. A client without
+  the certificate is refused at the handshake. The server also opens a plain status port (the API
+  port plus one, health and in-flight counts only) and a rollout port, both on loopback; adf gives
+  it free ports for all three.
+- **Failure:** machines are separate processes and keep running when the server stops. If the
+  server cannot be reached, or dies, calls go to the CLI and the daemon starts the server again
+  (`Server.supervise`). A call that loses its connection to a server that has exited is retried
+  through the CLI. `adf daemon status` shows which is in use. `ADF_SMOLVM_API=0` turns the API off.
+
+Measured on Windows with smolvm 1.35.4, alpine guests (`TestRealAPIServer`): the server is up in
+0.3 to 3.5 s, a list takes 1 to 7 ms (70 ms through the CLI), an exec 9 to 35 ms (70 ms through the
+CLI), and a branch 0.6 to 0.8 s. `TestRealForkAndProfile` also passes
+through the API (`ADF_TEST_SMOLVM_API=1`). macOS and Linux use the same code, but it has not been
+run against a real smolvm there yet; if the server does not start, adf uses the CLI.
+
 ## The browser
 
 Agents that work on web pages do better with text than with pixels, and one desktop can run many
@@ -306,5 +339,5 @@ tests on a PC with 16 GB to confirm them.
 
 ## Next
 
-1. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
-   per-call CLI processes on Windows.
+1. A **redesigned console**, with a recording viewer.
+2. Run the smolvm API, recordings and the full desktop on macOS and on a PC with 16 GB.

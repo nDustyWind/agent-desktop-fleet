@@ -34,6 +34,9 @@ type Info struct {
 	MCPURL           string `json:"mcp_url,omitempty"`
 	StartedAt        string `json:"started_at"`
 	AgentEmbedded    bool   `json:"agent_embedded"`
+	// SmolvmAPI reports whether the daemon reaches smolvm through its HTTP API right now
+	// (otherwise through the CLI).
+	SmolvmAPI bool `json:"smolvm_api"`
 }
 
 // Action is one computer-use action, for POST /v1/desktops/{name}/act.

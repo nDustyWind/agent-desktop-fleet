@@ -1,14 +1,18 @@
-// Package smolvm drives the smolvm CLI.
+// Package smolvm drives smolvm: through its HTTP API (`smolvm serve`) when the adf daemon runs
+// one, and through the CLI otherwise and for what the API does not cover.
 package smolvm
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
@@ -42,6 +46,15 @@ type Client struct {
 	PollInterval time.Duration
 	// Log, if set, reports when a workaround is used.
 	Log func(format string, args ...any)
+
+	// API, when up, carries lists, lifecycle calls and execs instead of one CLI process per
+	// call. The CLI still creates machines, sets labels and reads stats, and takes over
+	// whenever the API cannot be reached.
+	API *API
+
+	labelsMu sync.Mutex
+	labels   map[string]labelEntry // by machine name, from the last CLI list
+	labelsAt time.Time
 }
 
 // New returns a client for the smolvm binary at bin.
@@ -61,6 +74,21 @@ func (c *Client) machine(ctx context.Context, stdin io.Reader, sub string, args 
 
 // List returns all machines.
 func (c *Client) List(ctx context.Context) ([]Machine, error) {
+	if c.API.Up() {
+		ms, err := c.API.list(ctx)
+		if err == nil {
+			if out, ok := c.withLabels(ms); ok {
+				return out, nil
+			}
+		} else if !errors.Is(err, errAPIDown) {
+			return nil, err
+		}
+	}
+	return c.cliList(ctx)
+}
+
+// cliList lists machines with the CLI, which also reports their labels, and remembers them.
+func (c *Client) cliList(ctx context.Context) ([]Machine, error) {
 	out, err := c.machine(ctx, nil, "ls", "--json")
 	if err != nil {
 		return nil, err
@@ -69,7 +97,18 @@ func (c *Client) List(ctx context.Context) ([]Machine, error) {
 	if err := json.Unmarshal(out, &ms); err != nil {
 		return nil, fmt.Errorf("parse smolvm machine ls: %w", err)
 	}
+	c.rememberLabels(ms)
 	return ms, nil
+}
+
+// viaAPI runs api when the API is up, and cli when it is down or could not be reached.
+func (c *Client) viaAPI(api, cli func() error) error {
+	if c.API.Up() {
+		if err := api(); !errors.Is(err, errAPIDown) {
+			return err
+		}
+	}
+	return cli()
 }
 
 // CreateOpts configures a new machine.
@@ -128,6 +167,7 @@ func (c *Client) Create(ctx context.Context, o CreateOpts) error {
 	}
 	args = append(args, labelArgs(o.Labels)...)
 	_, err := c.machine(ctx, nil, "create", args...)
+	c.forgetLabels(o.Name)
 	return err
 }
 
@@ -137,7 +177,13 @@ func (c *Client) Start(ctx context.Context, name string, branchable bool) error 
 	if branchable {
 		args = append(args, "--branchable")
 	}
-	_, err := c.machine(ctx, nil, "start", args...)
+	start := func() error {
+		return c.viaAPI(func() error { return c.API.start(ctx, name, branchable) }, func() error {
+			_, err := c.machine(ctx, nil, "start", args...)
+			return err
+		})
+	}
+	err := start()
 	// Windows: sockets left by a failed stop, or a launch record that is about to clear.
 	for retry := 0; retry < 10 && (isCantAccess(err) || isLaunchOwned(err)); retry++ {
 		if isCantAccess(err) {
@@ -146,7 +192,7 @@ func (c *Client) Start(ctx context.Context, name string, branchable bool) error 
 		if serr := c.sleep(ctx, c.poll()*2); serr != nil {
 			return serr
 		}
-		_, err = c.machine(ctx, nil, "start", args...)
+		err = start()
 	}
 	return err
 }
@@ -163,15 +209,21 @@ func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	for _, p := range o.Ports {
 		args = append(args, "-p", p)
 	}
-	_, err := c.machine(ctx, nil, "branch", args...)
-	return err
+	c.forgetLabels(o.Name)
+	return c.viaAPI(func() error { return c.API.branch(ctx, o) }, func() error {
+		_, err := c.machine(ctx, nil, "branch", args...)
+		return err
+	})
 }
 
 // Stop stops a machine. If smolvm's stop fails with the Windows socket error, the guest's
 // disks are synced, the machine's process is ended if it is still running, and its stale
 // sockets are removed, so the next start works.
 func (c *Client) Stop(ctx context.Context, name string) error {
-	_, err := c.machine(ctx, nil, "stop", "--name", name)
+	err := c.viaAPI(func() error { return c.API.stop(ctx, name) }, func() error {
+		_, err := c.machine(ctx, nil, "stop", "--name", name)
+		return err
+	})
 	if !isCantAccess(err) {
 		return err
 	}
@@ -194,7 +246,11 @@ func (c *Client) Delete(ctx context.Context, name string, cascade bool) error {
 	if cascade {
 		args = append(args, "--cascade")
 	}
-	_, err := c.machine(ctx, nil, "delete", args...)
+	c.forgetLabels(name)
+	err := c.viaAPI(func() error { return c.API.delete(ctx, name, cascade) }, func() error {
+		_, err := c.machine(ctx, nil, "delete", args...)
+		return err
+	})
 	if isCantAccess(err) {
 		// Windows: deleting a running machine stops it first, which hits the same error.
 		if ferr := c.forceStop(ctx, name); ferr != nil {
@@ -209,6 +265,23 @@ func (c *Client) Delete(ctx context.Context, name string, cascade bool) error {
 // Exec runs argv inside a running machine and returns its stdout. A non-zero exit of the
 // guest command comes back as *runner.ExitError with the guest's stderr.
 func (c *Client) Exec(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error) {
+	if c.API.Up() {
+		var in []byte
+		if stdin != nil {
+			b, err := io.ReadAll(stdin)
+			if err != nil {
+				return nil, err
+			}
+			if b == nil {
+				b = []byte{}
+			}
+			in, stdin = b, bytes.NewReader(b) // the CLI gets it if the API cannot take it
+		}
+		out, err := c.API.exec(ctx, name, in, false, argv)
+		if !errors.Is(err, errAPIDown) && !errors.Is(err, errStdinNotText) {
+			return out, err
+		}
+	}
 	args := []string{"--name", name}
 	if stdin != nil {
 		args = append(args, "-i")
@@ -256,14 +329,18 @@ func (c *Client) Stats(ctx context.Context, name string) (Stats, error) {
 // Pause saves a running machine's memory and disk, then stops it. Resume continues it
 // exactly where it was. A paused machine uses no memory.
 func (c *Client) Pause(ctx context.Context, name string) error {
-	_, err := c.machine(ctx, nil, "pause", "--name", name)
-	return err
+	return c.viaAPI(func() error { return c.API.pause(ctx, name) }, func() error {
+		_, err := c.machine(ctx, nil, "pause", "--name", name)
+		return err
+	})
 }
 
 // Resume continues a paused machine.
 func (c *Client) Resume(ctx context.Context, name string) error {
-	_, err := c.machine(ctx, nil, "resume", "--name", name)
-	return err
+	return c.viaAPI(func() error { return c.API.resume(ctx, name) }, func() error {
+		_, err := c.machine(ctx, nil, "resume", "--name", name)
+		return err
+	})
 }
 
 // CopyTo copies a host file into a running machine. Unlike exec with stdin, it works on
@@ -279,9 +356,14 @@ func (c *Client) CopyTo(ctx context.Context, name, hostPath, guestPath string) e
 // ExecDetached starts argv in a running machine and returns without waiting; the process
 // keeps running after this call.
 func (c *Client) ExecDetached(ctx context.Context, name string, argv ...string) error {
-	args := append([]string{"--name", name, "-d", "--"}, argv...)
-	_, err := c.machine(ctx, nil, "exec", args...)
-	return err
+	return c.viaAPI(func() error {
+		_, err := c.API.exec(ctx, name, nil, true, argv)
+		return err
+	}, func() error {
+		args := append([]string{"--name", name, "-d", "--"}, argv...)
+		_, err := c.machine(ctx, nil, "exec", args...)
+		return err
+	})
 }
 
 // UpdateEgress sets a machine's allow list. allowAll lets it reach everything, otherwise it
@@ -306,5 +388,6 @@ func (c *Client) Label(ctx context.Context, name string, set map[string]string, 
 		args = append(args, "--remove-label", k)
 	}
 	_, err := c.machine(ctx, nil, "update", args...)
+	c.forgetLabels(name)
 	return err
 }

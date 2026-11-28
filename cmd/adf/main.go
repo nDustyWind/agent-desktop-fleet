@@ -40,6 +40,7 @@ type app struct {
 	client *api.Client       // set when fleet is the daemon
 	local  *fleet.Manager    // set when fleet runs in this process
 	eg     *daemon.Egress    // egress for the fleet in this process, when it has guest agents
+	rt     *smolvm.Client    // the runtime of the fleet in this process
 }
 
 // localMode reports whether commands run the fleet in-process instead of through the daemon.
@@ -99,6 +100,7 @@ func (a *app) newManager(log io.Writer) (*fleet.Manager, error) {
 		return nil, err
 	}
 	rt := smolvm.New(bin, runner.Exec{})
+	a.rt = rt
 	m := fleet.NewManager(rt, log)
 	m.Host = host.Read
 	m.PauseUnsupported = pauseUnsupported()

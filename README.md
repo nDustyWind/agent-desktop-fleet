@@ -40,6 +40,8 @@ fork adds:
   its windows open) as a profile to start new desktops from.
 - **Recordings**: every action on a desktop, by agents, SDKs or people, with the screen before and
   after it, exported as a zip to replay, review or train on.
+- **smolvm through its HTTP API**: the daemon runs `smolvm serve` behind mutual TLS, so runtime
+  calls take milliseconds and stdin reaches commands on Windows too.
 
 What has been tested, and what hasn't yet, is listed in
 [docs/architecture.md](docs/architecture.md#tested-and-not-yet-tested). In short, the daemon, guest
@@ -313,7 +315,7 @@ How it works:
 ## The daemon
 
 ```sh
-adf daemon status   # address, token location, console link, guest agent connections
+adf daemon status   # address, token location, console link, smolvm API or CLI, guest agents
 adf daemon stop     # desktops keep running; the next adf command starts the daemon again
 adf daemon run      # run it in the foreground instead, with logs on the terminal
 ```
@@ -325,6 +327,9 @@ your limits.
 - **Access:** the daemon listens on 127.0.0.1 only. Its address and token are in `daemon.json` in
   adf's folder (`%AppData%\adf` on Windows), readable only by you.
 - **Logs:** a daemon started in the background logs to `daemon.log` in the same folder.
+- **smolvm:** the daemon runs `smolvm serve` and drives smolvm through its HTTP API, so lists and
+  commands take a few milliseconds instead of about 70 ms for a CLI process each. Only adf can
+  reach it (mutual TLS on loopback). If it is not available, adf uses the CLI.
 - **Without it:** set `ADF_DAEMON=off` to run everything in-process.
 
 The HTTP API is described in [docs/architecture.md](docs/architecture.md#api-v1).
@@ -467,6 +472,7 @@ desktops keep running. Set `ADF_PAUSE=1` with a smolvm that has the fix.
 | `ADF_AGENT_TRANSPORT` | `tcp` on Windows, `exec` elsewhere | how adf reaches guest agents |
 | `ADF_FREEZE_SOURCE` | `1` on Windows | branch desktops from a paused template; `0` or `1` overrides |
 | `ADF_FORKABLE` | on | `0` creates desktops that cannot be forked or saved as profiles |
+| `ADF_SMOLVM_API` | on | `0` makes the daemon use the smolvm CLI instead of `smolvm serve` |
 | `ADF_RESERVE_MB` | 2048 | memory always kept free for the computer itself |
 | `ADF_DESKTOP_MB` | 512 | memory budgeted per desktop |
 | `ADF_MAX_DESKTOPS` | none | hard cap on running desktops |
@@ -493,9 +499,9 @@ ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./intern
 
 ## Roadmap
 
-1. **A smolvm HTTP API backend** (`smolvm serve`), so adf stops starting a CLI process for each
-   runtime call.
-2. **A redesigned console**, with a recording viewer.
+1. **A redesigned console**, with a recording viewer.
+2. **Verification on more hardware**: the full desktop and Chromium on a PC with 16 GB, and the
+   smolvm API on macOS.
 
 ## Repository layout
 
