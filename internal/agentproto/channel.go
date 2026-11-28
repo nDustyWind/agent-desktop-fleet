@@ -18,6 +18,7 @@ const (
 	TypeData  = "data"  // body is bytes for the channel
 	TypeAck   = "ack"   // N bytes were consumed; the sender may send that many more
 	TypeClose = "close" // the sender closed the channel; no more frames follow on it
+	TypeEOF   = "eof"   // the sender will write no more, but still reads (a half-close)
 )
 
 // MethodDial opens a tunnel; see DialParams.
@@ -55,6 +56,8 @@ type Channel struct {
 	unacked int64 // bytes read by the application but not yet acknowledged
 	remote  bool  // the other side closed
 	local   bool  // this side closed
+	rEOF    bool  // the other side will write no more
+	wEOF    bool  // this side will write no more
 	failed  error // the stream itself is gone
 
 	rdead, wdead time.Time
@@ -130,7 +133,7 @@ func (c *Channel) Read(p []byte) (int, error) {
 		case c.local:
 			c.mu.Unlock()
 			return 0, ErrChannelClosed
-		case c.remote:
+		case c.remote || c.rEOF:
 			c.mu.Unlock()
 			return 0, io.EOF
 		case c.failed != nil:
@@ -161,12 +164,12 @@ func (c *Channel) Write(p []byte) (int, error) {
 	written := 0
 	for written < len(p) {
 		c.mu.Lock()
-		for c.credit <= 0 && !c.local && !c.remote && c.failed == nil &&
+		for c.credit <= 0 && !c.local && !c.remote && !c.wEOF && c.failed == nil &&
 			(c.wdead.IsZero() || time.Now().Before(c.wdead)) {
 			c.cond.Wait()
 		}
 		switch {
-		case c.local, c.remote:
+		case c.local, c.remote, c.wEOF:
 			c.mu.Unlock()
 			return written, ErrChannelClosed
 		case c.failed != nil:
@@ -188,6 +191,37 @@ func (c *Channel) Write(p []byte) (int, error) {
 		written += int(n)
 	}
 	return written, nil
+}
+
+// CloseWrite tells the other side this one will write no more; reading goes on. Once both
+// sides have done so the channel is finished.
+func (c *Channel) CloseWrite() error {
+	c.mu.Lock()
+	if c.local || c.wEOF || c.remote || c.failed != nil {
+		c.mu.Unlock()
+		return nil
+	}
+	c.wEOF = true
+	done := c.rEOF
+	c.mu.Unlock()
+	c.cond.Broadcast()
+	err := c.send(Header{Type: TypeEOF, ID: c.id}, nil)
+	if done {
+		c.finish()
+	}
+	return err
+}
+
+// RemoteEOF records that the other side will write no more.
+func (c *Channel) RemoteEOF() {
+	c.mu.Lock()
+	c.rEOF = true
+	done := c.wEOF
+	c.mu.Unlock()
+	c.cond.Broadcast()
+	if done {
+		c.finish()
+	}
 }
 
 // Close closes the channel and tells the other side.
@@ -282,7 +316,7 @@ func (t *Channels) Remove(id uint64) {
 // frame for an unknown channel is answered with close, unless it is itself a close.
 func (t *Channels) Dispatch(h Header, body []byte, send SendFunc) bool {
 	switch h.Type {
-	case TypeData, TypeAck, TypeClose:
+	case TypeData, TypeAck, TypeClose, TypeEOF:
 	default:
 		return false
 	}
@@ -290,7 +324,7 @@ func (t *Channels) Dispatch(h Header, body []byte, send SendFunc) bool {
 	c := t.m[h.ID]
 	t.mu.Unlock()
 	if c == nil {
-		if h.Type != TypeClose {
+		if h.Type != TypeClose && h.Type != TypeEOF {
 			_ = send(Header{Type: TypeClose, ID: h.ID}, nil)
 		}
 		return true
@@ -302,6 +336,8 @@ func (t *Channels) Dispatch(h Header, body []byte, send SendFunc) bool {
 		c.Acked(h.N)
 	case TypeClose:
 		c.RemoteClosed()
+	case TypeEOF:
+		c.RemoteEOF()
 	}
 	return true
 }
@@ -325,4 +361,43 @@ func (t *Channels) Len() int {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return len(t.m)
+}
+
+// Egress. MethodEgress (host to agent) starts or stops the desktop's local proxy. Each
+// connection an app makes to it becomes a MethodOpen request from the agent to the host:
+// the agent picks the ID, with GuestIDBit set so it never collides with the host's, and
+// registers the channel before sending. The host connects the target, registers the same
+// ID, and answers; only then does either side send data on it.
+const (
+	MethodEgress = "egress"
+	MethodOpen   = "open"
+	// GuestIDBit marks request and channel IDs the agent chose.
+	GuestIDBit uint64 = 1 << 63
+)
+
+// EgressParams configures the desktop's local proxy. Routes are extra proxy ports, one per
+// named route (such as a browser context with a proxy of its own): every connection made
+// to one is opened with that Route, so it needs no login inside the desktop.
+type EgressParams struct {
+	Enabled bool     `json:"enabled"`
+	Listen  string   `json:"listen,omitempty"` // default DefaultProxyAddr
+	Routes  []string `json:"routes,omitempty"`
+}
+
+// EgressResult reports where the local proxy listens, if it runs, and each route's port.
+type EgressResult struct {
+	Listen string            `json:"listen,omitempty"`
+	Routes map[string]string `json:"routes,omitempty"` // route name to host:port
+}
+
+// DefaultProxyAddr is where the local proxy listens inside the desktop.
+const DefaultProxyAddr = "127.0.0.1:3128"
+
+// OpenParams asks the host to connect a target for an app in the desktop. User and Password
+// are the login the app gave the local proxy, which may select a route.
+type OpenParams struct {
+	Target   string `json:"target"`
+	Route    string `json:"route,omitempty"`
+	User     string `json:"user,omitempty"`
+	Password string `json:"password,omitempty"`
 }

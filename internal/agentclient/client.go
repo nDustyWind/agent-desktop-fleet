@@ -31,7 +31,8 @@ type Client struct {
 	nextID  uint64
 	pending map[uint64]chan response
 	streams map[uint64]func(agentproto.CaptureResult, []byte)
-	err     error // set once the connection is gone
+	opener  Opener // answers the desktop's proxied connections; see SetOpener
+	err     error  // set once the connection is gone
 	chans   agentproto.Channels
 
 	done chan struct{}
@@ -143,6 +144,14 @@ func (c *Client) readLoop(br *bufio.Reader) {
 			continue
 		}
 		switch h.Type {
+		case agentproto.TypeRequest:
+			// The agent's own requests: only opens for the desktop's local proxy.
+			if h.Method == agentproto.MethodOpen && h.ID&agentproto.GuestIDBit != 0 {
+				go c.handleOpen(h)
+				continue
+			}
+			_ = c.send(agentproto.Header{Type: agentproto.TypeResponse, ID: h.ID,
+				Error: &agentproto.Error{Code: agentproto.CodeUnknownMethod, Message: "unknown method " + h.Method}}, nil)
 		case agentproto.TypeResponse:
 			c.mu.Lock()
 			ch := c.pending[h.ID]

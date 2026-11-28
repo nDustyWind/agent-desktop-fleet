@@ -49,6 +49,9 @@ type Options struct {
 	Log     io.Writer // diagnostics; nil discards them. Never stdout: that is the protocol.
 	// MaxConcurrent caps requests handled at once; 0 means 64.
 	MaxConcurrent int
+	// Egress is the local proxy, shared by every connection this process serves. Nil gives
+	// each Serve call its own, stopped when it returns.
+	Egress *EgressHub
 }
 
 // Serve speaks the protocol on r and w until r ends or ctx is done. It sends the hello
@@ -80,6 +83,13 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, o Options) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	s := &server{opts: o, w: w, streams: map[uint64]context.CancelFunc{}, sem: make(chan struct{}, o.MaxConcurrent)}
+	s.hub = o.Egress
+	if s.hub == nil {
+		s.hub = &EgressHub{Log: o.Log}
+		defer s.hub.Close()
+	}
+	defer s.hub.detach(s)
+	defer s.failOpens()
 
 	hello := agentproto.Hello{Proto: agentproto.Proto, Version: agentproto.AgentVersion, Arch: runtime.GOARCH,
 		Display: o.Display, Capture: captureName}
@@ -103,7 +113,14 @@ func Serve(ctx context.Context, r io.Reader, w io.Writer, o Options) error {
 			}
 			return err
 		}
-		if s.chans.Dispatch(h, body, s.send) || h.Type != agentproto.TypeRequest {
+		if s.chans.Dispatch(h, body, s.send) {
+			continue
+		}
+		if h.Type == agentproto.TypeResponse && h.ID&agentproto.GuestIDBit != 0 {
+			s.answered(h)
+			continue
+		}
+		if h.Type != agentproto.TypeRequest {
 			continue
 		}
 		select {
@@ -135,6 +152,9 @@ type server struct {
 	cpuPrev *cpuSample
 
 	chans agentproto.Channels
+
+	hub   *EgressHub
+	opens openState
 }
 
 func mustJSON(v any) json.RawMessage {
@@ -235,6 +255,8 @@ func (s *server) handle(ctx context.Context, h agentproto.Header, body []byte) {
 		if decode(&p) {
 			s.dial(ctx, h.ID, p)
 		}
+	case agentproto.MethodEgress:
+		s.egress(h.ID, h.Params)
 	default:
 		s.fail(h.ID, agentproto.CodeUnknownMethod, "unknown method %q", h.Method)
 	}
@@ -250,7 +272,11 @@ func (s *server) exec(ctx context.Context, id uint64, p agentproto.ExecParams, s
 		ctx, cancel = context.WithTimeout(ctx, time.Duration(p.TimeoutMS)*time.Millisecond)
 		defer cancel()
 	}
-	stdout, stderr, code, err := s.opts.Exec(ctx, p.Argv, p.Env, stdin)
+	env := p.Env
+	if addr := s.hub.Addr(); addr != "" {
+		env = append(ProxyEnv(addr), env...) // the caller's own settings come last and win
+	}
+	stdout, stderr, code, err := s.opts.Exec(ctx, p.Argv, env, stdin)
 	if err != nil {
 		s.fail(id, agentproto.CodeFailed, "run %s: %v", p.Argv[0], err)
 		return

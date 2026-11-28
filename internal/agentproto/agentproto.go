@@ -95,6 +95,10 @@ const (
 	CodeUnknownMethod = "unknown_method"
 	CodeFailed        = "failed"
 	CodeUnsupported   = "unsupported"
+	// CodeDenied and CodeLogin answer MethodOpen: refused by the egress rules, or an unknown
+	// proxy login.
+	CodeDenied = "denied"
+	CodeLogin  = "login"
 )
 
 // WriteFrame writes one frame in a single Write call, so frames written under a caller's
