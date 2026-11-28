@@ -557,3 +557,37 @@ type rwc struct {
 	io.Reader
 	io.WriteCloser
 }
+
+func TestEmulateViewportAndColorScheme(t *testing.T) {
+	m := directManager(t)
+	srv := site(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	tab, err := m.Open(ctx, "d", OpenRequest{URL: srv.URL + "/next"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Emulate(ctx, "d", tab.ID, EmulateRequest{Width: 390, Height: 844, ColorScheme: "dark"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := m.Eval(ctx, "d", tab.ID, `[innerWidth, innerHeight, matchMedia("(prefers-color-scheme: dark)").matches].join(" ")`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(raw) != `"390 844 true"` {
+		t.Fatalf("after emulate: %s", raw)
+	}
+	if err := m.Emulate(ctx, "d", tab.ID, EmulateRequest{Width: 800, Height: 600, ColorScheme: "light"}); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ = m.Eval(ctx, "d", tab.ID, `[innerWidth, matchMedia("(prefers-color-scheme: light)").matches].join(" ")`)
+	if string(raw) != `"800 true"` {
+		t.Fatalf("after second emulate: %s", raw)
+	}
+	if err := m.Emulate(ctx, "d", tab.ID, EmulateRequest{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Emulate(ctx, "d", tab.ID, EmulateRequest{ColorScheme: "sepia"}); !errors.Is(err, ErrBadInput) {
+		t.Fatalf("bad scheme: %v", err)
+	}
+}

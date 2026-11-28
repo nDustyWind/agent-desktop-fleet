@@ -185,3 +185,14 @@ type RunResult struct {
 	Failed int       `json:"failed"`
 	MS     int64     `json:"ms"`
 }
+
+// EmulateRequest sets how a tab presents itself to the page: its viewport and preferred
+// colour scheme. Zero Width and Height keep the window's own size.
+type EmulateRequest struct {
+	Width  int     `json:"width,omitempty"`
+	Height int     `json:"height,omitempty"`
+	Scale  float64 `json:"scale,omitempty"` // device pixel ratio; 0 means 1
+	Mobile bool    `json:"mobile,omitempty"`
+	// ColorScheme is "light", "dark" or "" for the system's.
+	ColorScheme string `json:"color_scheme,omitempty"`
+}

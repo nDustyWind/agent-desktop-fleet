@@ -1227,3 +1227,38 @@ func (s *session) releaseAll() {
 		r()
 	}
 }
+
+// Emulate sets a tab's viewport and preferred colour scheme, for pages that adapt to them.
+func (m *Manager) Emulate(ctx context.Context, desktop, tab string, req EmulateRequest) error {
+	switch req.ColorScheme {
+	case "", "light", "dark":
+	default:
+		return fmt.Errorf("%w: color_scheme %q (want light, dark or empty)", ErrBadInput, req.ColorScheme)
+	}
+	if req.Width < 0 || req.Height < 0 || req.Width > 10000 || req.Height > 10000 {
+		return fmt.Errorf("%w: viewport %dx%d", ErrBadInput, req.Width, req.Height)
+	}
+	s, p, err := m.page(ctx, desktop, tab)
+	if err != nil {
+		return err
+	}
+	p.act.Lock()
+	defer p.act.Unlock()
+	sid := s.sessionOf(p)
+	if req.Width == 0 && req.Height == 0 {
+		if err := s.conn.Call(ctx, sid, "Emulation.clearDeviceMetricsOverride", nil, nil); err != nil {
+			return err
+		}
+	} else {
+		scale := req.Scale
+		if scale == 0 {
+			scale = 1
+		}
+		params := map[string]any{"width": req.Width, "height": req.Height, "deviceScaleFactor": scale, "mobile": req.Mobile}
+		if err := s.conn.Call(ctx, sid, "Emulation.setDeviceMetricsOverride", params, nil); err != nil {
+			return err
+		}
+	}
+	features := []map[string]string{{"name": "prefers-color-scheme", "value": req.ColorScheme}}
+	return s.conn.Call(ctx, sid, "Emulation.setEmulatedMedia", map[string]any{"features": features}, nil)
+}
