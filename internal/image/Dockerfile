@@ -11,8 +11,8 @@ ARG TARGETARCH
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
-COPY internal/agent internal/agent
-COPY internal/agentproto internal/agentproto
+# All of internal/, so a new import in the guest agent cannot break the image build.
+COPY internal internal
 COPY cmd/adf-agent cmd/adf-agent
 RUN CGO_ENABLED=0 GOOS=linux GOARCH=$TARGETARCH go build -trimpath -ldflags "-s -w" -o /adf-agent ./cmd/adf-agent
 
