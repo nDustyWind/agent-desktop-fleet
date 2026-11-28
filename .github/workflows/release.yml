@@ -1,10 +1,11 @@
 name: Release
 
-# Push a tag such as v0.1.0 to publish adf for Windows, Apple silicon Macs and Linux, then update the
-# Homebrew formula in Formula/adf.rb on main.
+# Push a tag vX.Y.Z on main to publish adf for Windows, Apple silicon Macs and Linux, with the
+# matching CHANGELOG.md section as the notes, then update the Homebrew formula on main. A tag
+# with a suffix (vX.Y.Z-rc.1) publishes a prerelease, which the installers and the formula skip.
 on:
   push:
-    tags: ["v*"]
+    tags: ["v[0-9]*"]
 
 permissions:
   contents: write
@@ -19,23 +20,52 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      - name: Check the tag and its changelog entry
+        id: meta
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          echo "${tag}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
+            || { echo "::error::${tag} is not a version tag such as v1.2.3 or v1.2.3-rc.1"; exit 1; }
+          git merge-base --is-ancestor "${GITHUB_SHA}" origin/main \
+            || { echo "::error::${tag} is not on main"; exit 1; }
+          version="${tag#v}"
+          awk -v v="${version}" '
+            index($0, "## [" v "]") == 1 { on = 1; next }
+            on && /^## \[/ { exit }
+            on { print }
+          ' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md \
+            || { echo "::error::CHANGELOG.md has no section for ${version}"; exit 1; }
+          case "${version}" in *-*) pre=true ;; *) pre=false ;; esac
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${pre}" >> "$GITHUB_OUTPUT"
+      - name: Guest agent (embedded in adf)
+        run: sh scripts/build-agent.sh
       - name: Test
         run: go test ./...
       - name: Build
-        run: scripts/build-release.sh "${GITHUB_REF_NAME#v}"
+        run: scripts/build-release.sh "${{ steps.meta.outputs.version }}"
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          if [ "${{ steps.meta.outputs.prerelease }}" = true ]; then
+            flags="--prerelease --latest=false"
+          else
+            flags="--latest"
+          fi
           gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.zip dist/checksums.txt \
-            --repo "${GITHUB_REPOSITORY}" --title "adf ${GITHUB_REF_NAME}" --generate-notes --latest
+            --repo "${GITHUB_REPOSITORY}" --title "adf ${GITHUB_REF_NAME}" --notes-file notes.md \
+            --verify-tag ${flags}
       - name: Update the Homebrew formula
+        if: steps.meta.outputs.prerelease == 'false'
         run: |
           git fetch origin main
           git checkout main
-          scripts/render-formula.sh "${GITHUB_REF_NAME#v}"
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          scripts/render-formula.sh "${{ steps.meta.outputs.version }}"
+          # The repository's commits use a single author identity.
+          git config user.name "Claude"
+          git config user.email "noreply@anthropic.com"
           git add Formula/adf.rb
-          git commit -m "Update the Homebrew formula for ${GITHUB_REF_NAME}"
+          git commit -m "chore: update the Homebrew formula for ${GITHUB_REF_NAME}"
           git push origin main

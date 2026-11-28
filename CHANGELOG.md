@@ -1,0 +1,67 @@
+# Changelog
+
+All notable changes to adf are listed here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Until 1.0, a minor version may
+change behaviour or interfaces; each such change is listed under **Changed**.
+
+Releasing: add a section for the new version below, then push a tag `vX.Y.Z` on `main`. The
+release workflow builds adf for every platform and publishes that section as the release
+notes. A tag with a suffix, such as `v0.3.0-rc.1`, publishes a prerelease that the installers
+skip.
+
+## [Unreleased]
+
+## [0.2.0] - 2026-11-28
+
+The first release of this fork, which rebuilds
+[CodeGeek04/agent-desktop-fleet](https://github.com/CodeGeek04/agent-desktop-fleet) 0.1.2 with
+Windows as the primary platform.
+
+### Added
+
+- **The adf daemon**: one background process per user owns every desktop and serves capacity
+  checks that can't overshoot, an HTTP API, MCP over HTTP, the console and a live event feed.
+  `adf daemon status`, `stop` and `run`.
+- **A guest agent in every desktop**: screenshots, input and commands in milliseconds instead
+  of one runtime process each; on Windows over a published port with a per-desktop token.
+- **Chromium driven over DevTools**: parallel tabs, isolated contexts with their own proxies,
+  text snapshots with element refs, extraction, fan-out runs across desktops, and a CDP
+  endpoint for Playwright and Puppeteer (`adf browser`, `browser_*` tools).
+- **Egress per desktop**: upstream proxies with rotation and failover, allow and deny lists,
+  named routes and a strict mode; proxy logins never enter the desktop (`adf egress`,
+  `egress_*` tools).
+- **Forks and profiles**: copy a running desktop in a second or two, or save it as a profile to
+  start new desktops from (`adf fork`, `adf profile`, `fork_desktop`, `save_profile`).
+- **Recordings**: every action on a desktop with the screen before and after it, exported as a
+  zip (`adf record`, `recording_*` tools).
+- **smolvm through its HTTP API**: the daemon runs `smolvm serve` behind mutual TLS and falls
+  back to the CLI when it is unavailable.
+- **`adf console --demo`**: the console on pretend desktops, with no VMs, for trying it and
+  working on it; `--web DIR` serves the page from disk.
+- **Windows support**: Windows Hypervisor Platform detection, frozen-template branching, host
+  memory and CPU, no console windows, `install.ps1`, and workarounds for smolvm bugs on Windows.
+
+### Changed
+
+- **The console is redesigned**: two-line tile labels that never cut the CPU and RAM figures,
+  2px corners, a 1px outline on desktops in use, flat notifications, and layouts for phones
+  and tablets.
+- **The desktop image is version 5** and adds Chromium. It is published with this fork's
+  releases (`image-v5`); templates built from an older image are rebuilt by `adf init`.
+- **Installers** install this fork's latest release and pick up each new release
+  automatically. The Homebrew formula and the Claude Code plugin point at this fork.
+
+### Fixed
+
+- With the large wall size, the console scrolled sideways on phones.
+
+## [0.1.2] - 2026-11-28
+
+Released upstream as
+[CodeGeek04/agent-desktop-fleet v0.1.2](https://github.com/CodeGeek04/agent-desktop-fleet/releases/tag/v0.1.2),
+with 0.1.1 and 0.1.0 before it.
+
+[Unreleased]: https://github.com/nDustyWind/agent-desktop-fleet/compare/v0.2.0...HEAD
+[0.2.0]: https://github.com/nDustyWind/agent-desktop-fleet/releases/tag/v0.2.0
+[0.1.2]: https://github.com/CodeGeek04/agent-desktop-fleet/releases/tag/v0.1.2
