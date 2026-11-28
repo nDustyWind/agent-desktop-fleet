@@ -72,6 +72,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/capacity", s.capacity)
 	mux.HandleFunc("GET /v1/desktops", s.list)
 	mux.HandleFunc("POST /v1/desktops", s.progress(s.create))
+	s.forkRoutes(mux)
 	mux.HandleFunc("DELETE /v1/desktops/{name}", s.simple(func(ctx context.Context, name string) error {
 		return s.opts.Fleet.Delete(ctx, name)
 	}))
@@ -183,12 +184,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) create(ctx context.Context, r *http.Request) (any, error) {
 	var body struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		Profile string `json:"profile"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<16)).Decode(&body); err != nil {
 		return nil, fmt.Errorf("%w: send JSON like {\"name\": \"agent-1\"}", computer.ErrInvalid)
 	}
-	return s.opts.Fleet.CreateDesktop(ctx, body.Name)
+	return s.opts.Fleet.Create(ctx, body.Name, fleet.CreateOptions{Profile: body.Profile})
 }
 
 // simple serves a call on one desktop that returns nothing.

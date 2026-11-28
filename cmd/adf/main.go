@@ -103,6 +103,7 @@ func (a *app) newManager(log io.Writer) (*fleet.Manager, error) {
 	m.Host = host.Read
 	m.PauseUnsupported = pauseUnsupported()
 	m.FreezeSource = freezeSource()
+	m.Forkable = os.Getenv("ADF_FORKABLE") != "0"
 	m.PrebuiltImage = prebuiltImage()
 	if m.Limits, err = limitsFromEnv(fleet.DefaultLimits()); err != nil {
 		return nil, err
@@ -288,6 +289,8 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(mcpCommand(a))
 	root.AddCommand(browserCommand(a))
 	root.AddCommand(egressCommand(a))
+	root.AddCommand(forkCommand(a))
+	root.AddCommand(profileCommand(a))
 	root.AddCommand(cuaServerCommand(a))
 	root.AddCommand(consoleCommand(a))
 	root.AddCommand(skillCommand())

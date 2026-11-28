@@ -71,6 +71,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		},
 	}
 
+	var createProfile string
 	var createEgress egressFlags
 	create := &cobra.Command{
 		Use:   "create NAME...",
@@ -99,7 +100,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 			for _, name := range args {
 				start := time.Now()
 				ctx := a.progress(cmd.Context(), cmd.ErrOrStderr())
-				if _, err := a.fleet.CreateDesktop(ctx, name); err != nil {
+				if _, err := a.fleet.Create(ctx, name, fleet.CreateOptions{Profile: createProfile}); err != nil {
 					return err
 				}
 				took := time.Since(start).Round(10 * time.Millisecond)
@@ -117,6 +118,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 		},
 	}
 	createEgress.register(create.Flags())
+	create.Flags().StringVar(&createProfile, "profile", "", "start from this profile (see 'adf profile') instead of a fresh desktop")
 
 	ls := &cobra.Command{
 		Use:   "ls",

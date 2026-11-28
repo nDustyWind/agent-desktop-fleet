@@ -191,7 +191,7 @@ func TestToolsAreListedWithDescriptions(t *testing.T) {
 // wantTools grows as tools are added in later tasks.
 var wantTools = []string{"list_desktops", "create_desktop", "delete_desktop", "screenshot", "click",
 	"move_mouse", "drag", "scroll", "type_text", "press_key", "cursor_position", "run_command",
-	"start_desktop", "pause_desktop", "fleet_status"}
+	"start_desktop", "pause_desktop", "fleet_status", "fork_desktop", "save_profile", "list_profiles", "delete_profile"}
 
 func desktopRuntime() *fleettest.Fake {
 	rt := newTestRuntime()

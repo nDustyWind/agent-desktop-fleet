@@ -93,22 +93,25 @@ type ExecResponse struct {
 
 // Error kinds on the wire.
 const (
-	KindInvalidName  = "invalid_name"
-	KindNotFound     = "not_found"
-	KindExists       = "exists"
-	KindNoCapacity   = "no_capacity"
-	KindInvalidInput = "invalid_input"
-	KindExit         = "exit"
-	KindRuntime      = "runtime"
-	KindTransport    = "transport"
-	KindTimeout      = "timeout"
-	KindCanceled     = "canceled"
-	KindUnauthorized = "unauthorized"
-	KindInternal     = "internal"
-	KindNoTab        = "no_tab"
-	KindNoContext    = "no_context"
-	KindNoAgent      = "no_agent"
-	KindBrowser      = "browser"
+	KindInvalidName   = "invalid_name"
+	KindNotFound      = "not_found"
+	KindExists        = "exists"
+	KindNoCapacity    = "no_capacity"
+	KindInvalidInput  = "invalid_input"
+	KindExit          = "exit"
+	KindRuntime       = "runtime"
+	KindTransport     = "transport"
+	KindTimeout       = "timeout"
+	KindCanceled      = "canceled"
+	KindUnauthorized  = "unauthorized"
+	KindInternal      = "internal"
+	KindNoTab         = "no_tab"
+	KindNoContext     = "no_context"
+	KindNotForkable   = "not_forkable"
+	KindNoProfile     = "no_profile"
+	KindProfileExists = "profile_exists"
+	KindNoAgent       = "no_agent"
+	KindBrowser       = "browser"
 )
 
 // WireError is an error response.
@@ -140,6 +143,15 @@ func toWire(err error) (int, WireError) {
 		errors.Is(err, egress.ErrBadRules), errors.Is(err, egress.ErrBadProxy):
 		w.Kind = KindInvalidInput
 		return http.StatusBadRequest, w
+	case errors.Is(err, fleet.ErrNotForkable):
+		w.Kind = KindNotForkable
+		return http.StatusConflict, w
+	case errors.Is(err, fleet.ErrProfileNotFound):
+		w.Kind = KindNoProfile
+		return http.StatusNotFound, w
+	case errors.Is(err, fleet.ErrProfileExists):
+		w.Kind = KindProfileExists
+		return http.StatusConflict, w
 	case errors.Is(err, browser.ErrNoTab):
 		w.Kind = KindNoTab
 		return http.StatusNotFound, w
@@ -207,6 +219,12 @@ func (e *RemoteError) Is(target error) bool {
 	case KindInvalidInput:
 		return target == computer.ErrInvalid || target == browser.ErrBadInput ||
 			target == egress.ErrBadRules || target == egress.ErrBadProxy
+	case KindNotForkable:
+		return target == fleet.ErrNotForkable
+	case KindNoProfile:
+		return target == fleet.ErrProfileNotFound
+	case KindProfileExists:
+		return target == fleet.ErrProfileExists
 	case KindNoTab:
 		return target == browser.ErrNoTab
 	case KindNoContext:

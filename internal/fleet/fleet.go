@@ -30,7 +30,22 @@ const (
 	RoleDesktop   = "desktop"
 	// LabelAgentPort holds the host port that reaches a machine's listening guest agent.
 	LabelAgentPort = "adf.agent-port"
-	DefaultImage   = "debian:trixie-slim"
+	// LabelName holds a desktop's user-facing name. A desktop that was forked on Windows
+	// continues in a new machine (its old one stays frozen as the fork base), so names are
+	// not always the machine name without DesktopPrefix.
+	LabelName = "adf.name"
+	// LabelProfile holds a profile's name, on the frozen machine desktops branch from.
+	LabelProfile = "adf.profile"
+	// LabelForkable marks a desktop that runs as a branch source, so it can be forked.
+	LabelForkable = "adf.forkable"
+	// LabelAllowList marks a machine that has a runtime egress allow list (strict mode).
+	// smolvm cannot start such a machine as a branch source, nor branch it on Windows.
+	LabelAllowList = "adf.allow-list"
+	// RoleBase is a frozen machine that forks branched from, kept while they exist.
+	RoleBase = "base"
+	// RoleProfile is a saved desktop state that new desktops branch from.
+	RoleProfile  = "profile"
+	DefaultImage = "debian:trixie-slim"
 )
 
 // Runtime is what the fleet needs from a VM runtime. *smolvm.Client implements it.
@@ -45,6 +60,8 @@ type Runtime interface {
 	Stats(ctx context.Context, name string) (smolvm.Stats, error)
 	Pause(ctx context.Context, name string) error
 	Resume(ctx context.Context, name string) error
+	// Label sets and removes a machine's labels, also while it runs or is frozen.
+	Label(ctx context.Context, name string, set map[string]string, remove []string) error
 }
 
 // Usage is a running desktop's CPU and memory use, as seen inside the guest.
@@ -133,13 +150,20 @@ type Manager struct {
 	// Deleted, when set, is called with a desktop's name after it is deleted, so state kept
 	// elsewhere for it (such as egress rules) goes with it.
 	Deleted func(name string)
+	// Forkable makes every new desktop a branch source, so it can be forked and saved as a
+	// profile.
+	Forkable bool
+	// Forked, when set, is called after a desktop is forked, with the source's name and the
+	// new desktop's, so state kept elsewhere (such as egress rules) can be copied.
+	Forked func(from, to string)
 	// AgentPort, when not zero, is the guest port a listening agent serves on (see
 	// agentproto.GuestPort). The template then publishes it, which also gives it a real
 	// network device, and every desktop publishes it on a host port of its own, recorded in
 	// LabelAgentPort. Windows needs this: smolvm there cannot forward stdin to an exec.
 	AgentPort int
 
-	mu sync.Mutex // serializes template operations; tool calls may arrive concurrently
+	mu     sync.Mutex // serializes template operations; tool calls may arrive concurrently
+	forkMu sync.Mutex // one fork or profile change at a time
 
 	// admitMu makes the capacity check and the reservation it grants one step, so desktops
 	// created or woken at the same time cannot all pass the check and overload the host.
@@ -397,7 +421,7 @@ func (m *Manager) prepareGuest(ctx context.Context) {
 
 // frozen reports whether t is a template paused by a freeze-source branch.
 func (m *Manager) frozen(t *smolvm.Machine) bool {
-	return m.FreezeSource && t.State == "paused"
+	return m.FreezeSource && isFrozen(t)
 }
 
 // Desktop is one agent desktop.
@@ -405,6 +429,10 @@ type Desktop struct {
 	Name    string `json:"name"`    // user-facing name, such as "a"
 	Machine string `json:"machine"` // runtime machine name, such as "adf-a"
 	State   string `json:"state"`   // runtime state, such as "running" or "stopped"
+	// Profile is the profile the desktop was created from, if any.
+	Profile string `json:"profile,omitempty"`
+	// Forkable reports whether the desktop runs as a branch source, so it can be forked.
+	Forkable bool `json:"forkable,omitempty"`
 }
 
 // WarmTemplate makes sure the template runs as a branch source with its desktop up,
@@ -465,44 +493,68 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 	}
 }
 
+// CreateOptions choose how a desktop starts.
+type CreateOptions struct {
+	// Profile, when set, starts the desktop from that saved profile (its files, logins and
+	// open windows) instead of the template.
+	Profile string `json:"profile,omitempty"`
+}
+
 // CreateDesktop branches a new running desktop from the warm template.
 func (m *Manager) CreateDesktop(ctx context.Context, name string) (Desktop, error) {
+	return m.Create(ctx, name, CreateOptions{})
+}
+
+// Create branches a new running desktop from the warm template, or from a profile.
+func (m *Manager) Create(ctx context.Context, name string, opts CreateOptions) (Desktop, error) {
 	if err := ValidateName(name); err != nil {
 		return Desktop{}, err
 	}
-	machine := DesktopPrefix + name
-	existing, err := m.find(ctx, machine)
+	existing, err := m.findDesktop(ctx, name)
 	if err != nil {
 		return Desktop{}, err
 	}
 	if existing != nil {
 		return Desktop{}, fmt.Errorf("%w: %q", ErrExists, name)
 	}
+	var profile *smolvm.Machine
+	if opts.Profile != "" {
+		if profile, err = m.mustFindProfile(ctx, opts.Profile); err != nil {
+			return Desktop{}, err
+		}
+	}
 	release, err := m.reserve(ctx)
 	if err != nil {
 		return Desktop{}, err
 	}
 	defer release()
-	if err := m.WarmTemplate(ctx); err != nil {
+	from, freeze := TemplateName, m.FreezeSource
+	if profile != nil {
+		from, freeze = profile.Name, true // a profile is a frozen branch base on every host
+	} else if err := m.WarmTemplate(ctx); err != nil {
 		return Desktop{}, err
 	}
 	ports, portLabels, err := m.agentPortOpts(ctx)
 	if err != nil {
 		return Desktop{}, err
 	}
-	if t, _ := m.find(ctx, TemplateName); t != nil && !m.templatePublishesAgent(t) {
+	if t, _ := m.find(ctx, TemplateName); profile == nil && t != nil && !m.templatePublishesAgent(t) {
 		ports, portLabels = nil, nil // an older template cannot branch with ports; see replaceOldTemplate
 	}
+	machine, err := m.freeMachineName(ctx, name)
+	if err != nil {
+		return Desktop{}, err
+	}
 	err = m.RT.Branch(ctx, smolvm.BranchOpts{
-		From: TemplateName, Name: machine, Labels: merge(map[string]string{LabelRole: RoleDesktop}, portLabels),
-		FreezeSource: m.FreezeSource, Ports: ports,
+		From: from, Name: machine, Labels: merge(m.desktopLabels(name), portLabels),
+		FreezeSource: freeze, Ports: ports, Branchable: m.Forkable,
 	})
 	m.changed(machine) // also covers the template, which a freeze-source branch pauses
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)
 	}
 	m.warmAgent(machine)
-	return Desktop{Name: name, Machine: machine, State: "running"}, nil
+	return Desktop{Name: name, Machine: machine, State: "running", Profile: opts.Profile, Forkable: m.Forkable}, nil
 }
 
 // warmAgent connects to a new or woken desktop's guest agent in the background, so its
@@ -529,7 +581,8 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 		if !isDesktop(mc) {
 			continue
 		}
-		out = append(out, Desktop{Name: strings.TrimPrefix(mc.Name, DesktopPrefix), Machine: mc.Name, State: mc.State})
+		out = append(out, Desktop{Name: desktopName(mc), Machine: mc.Name, State: mc.State, Profile: mc.Labels[LabelProfile],
+			Forkable: mc.Labels[LabelForkable] == "1"})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -539,7 +592,7 @@ func (m *Manager) mustFind(ctx context.Context, name string) (*smolvm.Machine, e
 	if err := ValidateName(name); err != nil {
 		return nil, err
 	}
-	mc, err := m.find(ctx, DesktopPrefix+name)
+	mc, err := m.findDesktop(ctx, name)
 	if err != nil {
 		return nil, err
 	}
@@ -570,6 +623,10 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 	}
 	switch mc.State {
 	case "running":
+	case "frozen":
+		// A fork base that kept its name, because a fork stopped half way: continue it.
+		_, err := m.continueDesktop(ctx, mc, name, nil)
+		return err
 	case "paused":
 		release, err := m.reserve(ctx)
 		if err != nil {
@@ -593,7 +650,7 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 			return err
 		}
 		m.logf(ctx, "starting desktop %q", name)
-		err = m.RT.Start(ctx, mc.Name, false)
+		err = m.RT.Start(ctx, mc.Name, startBranchable(mc))
 		m.changed(mc.Name)
 		release()
 		if err != nil {
@@ -652,10 +709,14 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	}
 	err = m.RT.Delete(ctx, mc.Name, false)
 	m.changed(mc.Name)
-	if err == nil && m.Deleted != nil {
+	if err != nil {
+		return err
+	}
+	if m.Deleted != nil {
 		m.Deleted(name)
 	}
-	return err
+	m.collectBases(ctx, mc.ParentMachine)
+	return nil
 }
 
 // Exec runs argv inside a desktop and returns its stdout.
@@ -973,7 +1034,7 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 		if !isDesktop(mc) || mc.State != "running" {
 			continue
 		}
-		name := strings.TrimPrefix(mc.Name, DesktopPrefix)
+		name := desktopName(mc)
 		var last time.Time
 		if mc.CreatedAt > 0 {
 			last = time.Unix(mc.CreatedAt, 0)

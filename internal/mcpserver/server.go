@@ -50,6 +50,7 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 	})
 	t := &tools{fleet: f, opts: opts}
 	t.addLifecycle(server)
+	t.addForks(server)
 	t.addActions(server)
 	t.addCommand(server)
 	t.addBrowser(server)

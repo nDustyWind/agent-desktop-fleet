@@ -98,6 +98,8 @@ type BranchOpts struct {
 	// Ports publishes the child's guest ports as "HOST:GUEST". The source must publish a
 	// port itself (see CreateOpts.Ports).
 	Ports []string
+	// Branchable makes the child a branch source itself, so it can be forked in turn.
+	Branchable bool
 }
 
 // labelArgs returns --label flags in a stable order.
@@ -154,6 +156,9 @@ func (c *Client) Branch(ctx context.Context, o BranchOpts) error {
 	args := append([]string{"--from", o.From, "--name", o.Name}, labelArgs(o.Labels)...)
 	if o.FreezeSource {
 		args = append(args, "--freeze-source")
+	}
+	if o.Branchable {
+		args = append(args, "--branchable")
 	}
 	for _, p := range o.Ports {
 		args = append(args, "-p", p)
@@ -288,6 +293,17 @@ func (c *Client) UpdateEgress(ctx context.Context, name string, allowAll bool) e
 		args = append(args, "--allow-cidr", "0.0.0.0/0", "--allow-cidr", "::/0")
 	} else {
 		args = append(args, "--outbound-localhost-only")
+	}
+	_, err := c.machine(ctx, nil, "update", args...)
+	return err
+}
+
+// Label sets and removes labels on a machine. Labels are host-side metadata, so this works
+// while the machine runs or is frozen.
+func (c *Client) Label(ctx context.Context, name string, set map[string]string, remove []string) error {
+	args := append([]string{"--name", name}, labelArgs(set)...)
+	for _, k := range remove {
+		args = append(args, "--remove-label", k)
 	}
 	_, err := c.machine(ctx, nil, "update", args...)
 	return err

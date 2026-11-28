@@ -131,7 +131,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	apiOpts := api.ServerOptions{
 		Fleet: svc, Token: token, Info: info, Recorder: bus, Touch: bus.Touch, Subscribe: bus.Subscribe,
-		ActivityPath: logPath, Stream: streamer(cfg.Pool), Shutdown: cancel,
+		ActivityPath: logPath, Stream: streamer(cfg.Manager, cfg.Pool), Shutdown: cancel,
 		Agents: func() any {
 			if cfg.Pool == nil {
 				return []agentclient.Status{}
@@ -234,12 +234,16 @@ func runIdlePauser(ctx context.Context, m *fleet.Manager, bus *events.Bus, idle 
 // streamer pushes frames from a desktop's guest agent, which skips unchanged frames. The
 // latest frame wins: a slow viewer gets fewer frames rather than holding up the agent
 // connection, which also carries that desktop's actions.
-func streamer(pool *agentclient.Pool) func(ctx context.Context, desktop string, fps, quality int, fn func([]byte) error) error {
+func streamer(m *fleet.Manager, pool *agentclient.Pool) func(ctx context.Context, desktop string, fps, quality int, fn func([]byte) error) error {
 	if pool == nil {
 		return nil
 	}
 	return func(ctx context.Context, desktop string, fps, quality int, fn func([]byte) error) error {
-		c := pool.Client(ctx, fleet.DesktopPrefix+desktop)
+		machine, err := m.Machine(ctx, desktop)
+		if err != nil {
+			return err
+		}
+		c := pool.Client(ctx, machine)
 		if c == nil {
 			return errors.New("no guest agent")
 		}

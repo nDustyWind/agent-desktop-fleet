@@ -165,7 +165,7 @@ func TestCreateDesktopBranchesFromTemplate(t *testing.T) {
 		t.Fatalf("desktop = %+v", d)
 	}
 	got := rt.Calls()
-	if last := got[len(got)-1]; last != "branch adf-template->adf-a adf.role=desktop" {
+	if last := got[len(got)-1]; last != "branch adf-template->adf-a adf.forkable=0,adf.name=a,adf.role=desktop" {
 		t.Fatalf("last call = %q", last)
 	}
 }
@@ -195,7 +195,7 @@ func TestListReturnsOnlyDesktopsSorted(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []Desktop{{"a", "adf-a", "running"}, {"b", "adf-b", "stopped"}}
+	want := []Desktop{{Name: "a", Machine: "adf-a", State: "running"}, {Name: "b", Machine: "adf-b", State: "stopped"}}
 	if !reflect.DeepEqual(ds, want) {
 		t.Fatalf("got %+v, want %+v", ds, want)
 	}

@@ -18,7 +18,11 @@ import (
 func NewBrowser(m *fleet.Manager, pool *agentclient.Pool, eg *Egress, log io.Writer) *browser.Manager {
 	o := browser.Options{
 		Dial: func(ctx context.Context, desktop, address string) (net.Conn, error) {
-			return pool.Tunnel(ctx, fleet.DesktopPrefix+desktop, address)
+			machine, err := m.Machine(ctx, desktop)
+			if err != nil {
+				return nil, err
+			}
+			return pool.Tunnel(ctx, machine, address)
 		},
 		Exec: func(ctx context.Context, desktop string, stdin io.Reader, argv ...string) ([]byte, error) {
 			return m.ExecStdin(ctx, desktop, stdin, argv...)

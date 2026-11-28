@@ -36,7 +36,7 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 			"Each desktop is an isolated microVM. The very first call on a machine builds the desktop " +
 			"template, which takes one to two minutes; later calls take about a second.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(false), OpenWorldHint: ptr(false)},
-	}, recorded(t, "create_desktop", nameOf, nil, t.createDesktop))
+	}, recorded(t, "create_desktop", func(in createIn) string { return in.Name }, nil, t.createDesktop))
 
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "pause_desktop",
@@ -78,17 +78,22 @@ func (t *tools) listDesktops(ctx context.Context, _ *mcp.CallToolRequest, _ stru
 	return nil, out, nil
 }
 
-func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {
+func (t *tools) createDesktop(ctx context.Context, req *mcp.CallToolRequest, in createIn) (*mcp.CallToolResult, any, error) {
 	ctx, stop := withProgress(ctx, req)
 	defer stop()
 	start := time.Now()
-	if err := t.ensureTemplate(ctx); err != nil {
-		return nil, nil, err
+	if in.Profile == "" {
+		if err := t.ensureTemplate(ctx); err != nil {
+			return nil, nil, err
+		}
 	}
-	if _, err := t.fleet.CreateDesktop(ctx, in.Name); err != nil {
+	if _, err := t.fleet.Create(ctx, in.Name, fleet.CreateOptions{Profile: in.Profile}); err != nil {
 		return nil, nil, err
 	}
 	note := fmt.Sprintf("created desktop %q in %s", in.Name, time.Since(start).Round(10*time.Millisecond))
+	if in.Profile != "" {
+		note += " from profile " + in.Profile
+	}
 	return t.withScreenshot(ctx, in.Name, nil, 0, note)
 }
 

@@ -62,6 +62,19 @@ func NewEgress(m *fleet.Manager, pool *agentclient.Pool, gw *egress.Gateway,
 			prev(name)
 		}
 	}
+	prevForked := m.Forked
+	m.Forked = func(from, to string) {
+		// A fork is a copy: it goes out the way its source does. Its agent, copied with the
+		// source's memory, gets its opener when adf connects to it.
+		if r, ok := gw.Rules(from); ok {
+			if _, err := gw.Set(to, r); err != nil {
+				fmt.Fprintf(log, "egress: copy the rules of %s to %s: %v\n", from, to, err)
+			}
+		}
+		if prevForked != nil {
+			prevForked(from, to)
+		}
+	}
 	return e
 }
 
@@ -75,12 +88,10 @@ func (e *Egress) UseBrowser(b interface {
 	e.mu.Unlock()
 }
 
-func desktopOf(machine string) string { return strings.TrimPrefix(machine, fleet.DesktopPrefix) }
-
 // onConnect sets up a desktop's local proxy each time adf connects to its agent.
 func (e *Egress) onConnect(ctx context.Context, machine string, c *agentclient.Client) error {
-	d := desktopOf(machine)
-	if _, ok := e.gw.Rules(d); !ok {
+	d := e.fleet.DesktopName(ctx, machine)
+	if _, ok := e.gw.Rules(d); d == "" || !ok {
 		return nil
 	}
 	_, err := e.configure(ctx, d, c)
@@ -271,8 +282,11 @@ func (e *Egress) reloadBrowser(ctx context.Context, desktop string) {
 // desktop that was not is restarted once with an open list, after which strict mode turns
 // on and off live.
 func (e *Egress) applyStrict(ctx context.Context, desktop string, strict bool) (string, error) {
-	machine := fleet.DesktopPrefix + desktop
-	err := e.allowList(ctx, machine, !strict)
+	machine, err := e.fleet.Machine(ctx, desktop)
+	if err != nil {
+		return "", err
+	}
+	err = e.allowList(ctx, machine, !strict)
 	if err == nil {
 		return "", nil
 	}
@@ -288,6 +302,11 @@ func (e *Egress) applyStrict(ctx context.Context, desktop string, strict bool) (
 	}
 	if err := e.fleet.Stop(ctx, desktop); err != nil {
 		return "", fmt.Errorf("stop %s: %w", desktop, err)
+	}
+	// Mark it first, so it starts without --branchable: smolvm stalls booting a branch source
+	// that has an allow list.
+	if err := e.fleet.MarkAllowList(ctx, desktop); err != nil {
+		return "", err
 	}
 	if err := e.allowList(ctx, machine, true); err != nil {
 		return "", err
@@ -352,7 +371,11 @@ func (e *Egress) ContextProxy(ctx context.Context, desktop, key, proxyURL string
 		go func() { // close the port; the context is gone either way
 			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			defer cancel()
-			if c := e.pool.Get(ctx, fleet.DesktopPrefix+desktop); c != nil {
+			machine, err := e.fleet.Machine(ctx, desktop)
+			if err != nil {
+				return
+			}
+			if c := e.pool.Get(ctx, machine); c != nil {
 				if ac, ok := c.(*agentclient.Client); ok {
 					_, _ = e.configure(ctx, desktop, ac)
 				}

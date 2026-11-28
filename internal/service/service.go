@@ -34,6 +34,14 @@ type Fleet interface {
 	ExecStdin(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error)
 	Computer(name string) computer.Actions
 	Usage(ctx context.Context, name string) (fleet.Usage, error)
+	// Create makes a desktop, from the template or from a profile.
+	Create(ctx context.Context, name string, opts fleet.CreateOptions) (fleet.Desktop, error)
+	// Fork makes running copies of a running desktop.
+	Fork(ctx context.Context, from string, names ...string) ([]fleet.Desktop, error)
+	// SaveProfile saves a desktop as a profile that new desktops can start from.
+	SaveProfile(ctx context.Context, desktop, profile string) (fleet.Profile, error)
+	Profiles(ctx context.Context) ([]fleet.Profile, error)
+	DeleteProfile(ctx context.Context, name string) error
 }
 
 // Local is a Fleet backed by a Manager in this process.

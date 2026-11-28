@@ -18,6 +18,8 @@ Break the task into independent pieces that can run at the same time, one deskto
 
 Use one desktop for a single linear task. Don't create desktops you will not use. Give each a short, descriptive lowercase name (`seattle-flights`, `qa-checkout`) that is not already taken (`list_desktops`).
 
+When every piece needs the same setup (a login, an app installed, a page reached after many steps), do it once, then copy that desktop instead of repeating the setup: `fork_desktop` makes running copies of a desktop as it is now, and `save_profile` keeps it as a profile that `create_desktop` (with `profile`) starts new desktops from. `list_profiles` shows profiles saved earlier, which may already hold the login you need. Logins themselves are for the user: ask them to log in in the console, then save the profile.
+
 ## 2. Check the room
 
 Call `fleet_status` before creating several desktops. It reports how many more fit right now ("room for N more") and the limits. Plan for no more than that number. If the task has more pieces than room, run them in waves: start what fits, and when one finishes, delete its desktop and start the next. Don't try to raise the limits yourself.

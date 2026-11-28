@@ -147,6 +147,45 @@ a loopback-only switch for strict mode.
   their desktop. Clients see them with passwords as `****`, and rules sent back that way keep the
   saved passwords (`Rules.KeepSecrets`).
 
+## Forks and profiles
+
+Desktops are created as branch sources (`smolvm machine branch --branchable`, `Manager.Forkable`),
+so smolvm can branch them into copy-on-write children that start with their memory and disks
+(`internal/fleet/fork.go`).
+
+- **Where the runtime keeps a source running** (macOS, Linux), a fork is one branch.
+- **On Windows** smolvm cannot: "source continuation after a branch is not implemented", and a
+  frozen source can be neither resumed nor deleted while it has children. So a fork branches
+  twice from the frozen desktop: the fork, and a continuation that takes over the desktop's
+  name. The frozen machine is relabeled as a hidden base (`adf.role=base`).
+- **Names:** because a continuation is a new machine, desktops are found by their `adf.name`
+  label rather than by machine name. Continuations are called `adf-NAME-2`, `-3` and so on
+  (smolvm refuses `--` in names). Everything that reaches a desktop's agent resolves the
+  machine by name (`Manager.Machine`, `Manager.DesktopName`).
+- **Profiles:** a profile is the same freeze on every host. The frozen machine is kept as
+  `adf.role=profile` with `adf.profile=NAME`, and `Create` with a profile branches from it
+  (`--freeze-source`, which reuses its checkpoint).
+- **Clean-up:** deleting a profile with desktops still on it turns it into a base. After every
+  delete, `collectBases` walks up `parent_machine` and deletes bases that nothing branches from
+  any more.
+- **A fork that stops half way** leaves the source frozen under its name. `adf start` then
+  continues it.
+- **Strict egress:** smolvm stalls when it boots a branch source that has an allow list. So
+  strict mode marks the machine (`adf.allow-list=1`), it boots as a plain machine from then on,
+  and forking it is refused with that reason. Branching a machine with an allow list also fails
+  on Windows (a DAX checkpoint error).
+- **Guest agent:** the agent keeps running in each copy. Its token is derived from the machine
+  name, so the first connection to a copy fails authentication. The dialer then writes the new
+  token, which the agent rereads, and connects.
+- **Egress rules:** forks get their source's rules (`Manager.Forked`).
+
+Verified with real smolvm 1.35.4 VMs on Windows (`TestRealForkAndProfile`, alpine guests):
+
+- the fork and the continued source both keep the source's files and running processes;
+- a change in the fork does not reach the source;
+- bases are deleted with their last child;
+- a fork took 2.0 s, saving a profile 1.3 s, and a desktop from a profile 0.9 s.
+
 ## Windows
 
 - smolvm runs on the Windows Hypervisor Platform. `adf doctor` checks it through
@@ -166,7 +205,7 @@ a loopback-only switch for strict mode.
 
 All routes need `Authorization: Bearer TOKEN` (from `daemon.json`). Errors are
 `{"error": "...", "kind": "..."}` with kinds such as `not_found`, `exists`, `no_capacity`,
-`invalid_name`, `invalid_input`, `exit`, `runtime`, `transport` and `timeout`; the Go client turns
+`invalid_name`, `invalid_input`, `not_forkable`, `no_profile`, `profile_exists`, `exit`, `runtime`, `transport` and `timeout`; the Go client turns
 them back into errors that `errors.Is` and `errors.As` recognize.
 
 | Route | |
@@ -174,7 +213,9 @@ them back into errors that `errors.Is` and `errors.As` recognize.
 | `GET /v1/info` | version, pid, OS, console and MCP URLs |
 | `GET /v1/template`, `POST /v1/template/ensure`, `POST /v1/template/warm` | the desktop template |
 | `GET /v1/capacity` | host memory and CPU, desktops by state, room left |
-| `GET /v1/desktops`, `POST /v1/desktops {"name"}` | list, create |
+| `GET /v1/desktops`, `POST /v1/desktops {"name", "profile"}` | list, create (from the template or a profile) |
+| `POST /v1/desktops/{name}/fork {"names"}` | running copies of a desktop |
+| `GET /v1/profiles`, `POST /v1/profiles {"name", "desktop"}`, `DELETE /v1/profiles/{name}` | profiles: list, save a desktop, delete |
 | `DELETE /v1/desktops/{name}`, `POST .../start`, `.../stop`, `.../sleep` | lifecycle |
 | `POST /v1/desktops/{name}/act` | one action: `{"action": "click", "x": 10, "y": 20}` and the others in `api.Action` |
 | `GET /v1/desktops/{name}/screenshot?format=png\|jpeg&quality=N` | an image |
@@ -195,7 +236,7 @@ them back into errors that `errors.Is` and `errors.As` recognize.
 | `POST /v1/shutdown` | stop the daemon |
 | `/mcp` | the MCP tools over streamable HTTP |
 
-Long calls (`ensure`, `warm`, create, start, egress changes) stream `{"progress": "..."}` lines when the request
+Long calls (`ensure`, `warm`, create, start, fork, saving a profile, egress changes) stream `{"progress": "..."}` lines when the request
 sends `Accept: application/x-ndjson`, then one `{"result": ...}` or `{"error": ...}` line. API
 clients that send `X-Adf-Source: NAME` have their actions recorded in the activity feed under that
 name.
@@ -233,6 +274,5 @@ tests on a PC with 16 GB to confirm them.
 ## Next
 
 1. **Recordings and trajectories**, from the event bus plus before-and-after frames.
-2. **Fork any desktop and profiles** (log in once, branch many).
-3. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
+2. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
    per-call CLI processes on Windows.

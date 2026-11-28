@@ -36,6 +36,8 @@ fork adds:
 - **Egress per desktop**: upstream proxies with rotation and failover, allow and deny lists, and a
   strict mode that cuts off every way out except through adf. Proxy logins never enter the
   desktop.
+- **Forks and profiles**: copy a running desktop in a second or two, or save it (logged in, with
+  its windows open) as a profile to start new desktops from.
 
 What has been tested, and what hasn't yet, is listed in
 [docs/architecture.md](docs/architecture.md#tested-and-not-yet-tested). In short, the daemon, guest
@@ -145,6 +147,7 @@ The tools:
 | | |
 |---|---|
 | Desktops | `create_desktop`, `list_desktops`, `delete_desktop`, `start_desktop`, `pause_desktop`, `fleet_status` |
+| Forks and profiles | `fork_desktop`, `save_profile`, `list_profiles`, `delete_profile` |
 | Computer use | `screenshot`, `click`, `move_mouse`, `drag`, `scroll`, `type_text`, `press_key`, `cursor_position`, `run_command` |
 | Browser | `browser_open`, `browser_tabs`, `browser_navigate`, `browser_snapshot`, `browser_act`, `browser_extract`, `browser_eval`, `browser_screenshot`, `browser_context`, `browser_close`, `browser_run` |
 | Egress | `egress_set`, `egress_status`, `egress_clear`, `egress_flows` |
@@ -211,6 +214,33 @@ const browser = await chromium.connectOverCDP(endpoint)   // Playwright
 For Playwright MCP, use `npx @playwright/mcp --cdp-endpoint ENDPOINT`. The DevTools port listens
 only on the desktop's loopback. The daemon reaches it through the guest agent, so nothing is
 exposed on your computer or network.
+
+## Fork desktops and save profiles
+
+A desktop can be copied while it runs. Each copy starts in about a second with the source's
+memory and disk as they are: open windows, browser tabs, logins and files. Then it goes its own
+way.
+
+```sh
+adf fork a b c                  # b and c start as copies of a; a keeps running
+adf profile save login shop     # save a desktop (say, logged in to a site) as a profile
+adf create w1 w2 w3 --profile shop
+adf profile ls
+adf profile rm shop             # desktops created from it keep working
+```
+
+- **Log in once, branch many:** log in to a site in the console, save the desktop as a profile,
+  and create as many desktops from it as you need.
+- **Try several paths from one point:** fork a desktop before a risky step, or before splitting
+  work between agents that need the same setup.
+- **Egress rules:** a fork gets its source's rules.
+- **Strict mode:** a desktop with strict egress cannot be forked, because smolvm cannot branch a
+  machine with an allow list. Fork or save it before turning strict mode on.
+- **Agents** get the same as the `fork_desktop`, `save_profile`, `list_profiles` and
+  `delete_profile` tools, and `create_desktop` takes a `profile`.
+
+Measured on Windows with smolvm 1.35.4 (small alpine machines): a fork in 2 s, saving a profile in
+1.3 s, and a desktop from a profile in 0.9 s.
 
 ## Egress: proxies, rotation and allow lists per desktop
 
@@ -407,6 +437,7 @@ desktops keep running. Set `ADF_PAUSE=1` with a smolvm that has the fix.
 | `ADF_AGENT` | on | `off` drives desktops with one runtime exec per action instead of the guest agent (no browser or egress) |
 | `ADF_AGENT_TRANSPORT` | `tcp` on Windows, `exec` elsewhere | how adf reaches guest agents |
 | `ADF_FREEZE_SOURCE` | `1` on Windows | branch desktops from a paused template; `0` or `1` overrides |
+| `ADF_FORKABLE` | on | `0` creates desktops that cannot be forked or saved as profiles |
 | `ADF_RESERVE_MB` | 2048 | memory always kept free for the computer itself |
 | `ADF_DESKTOP_MB` | 512 | memory budgeted per desktop |
 | `ADF_MAX_DESKTOPS` | none | hard cap on running desktops |
@@ -435,10 +466,9 @@ ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./intern
 
 1. **Recordings and trajectories**: every action with before-and-after frames, to replay, review
    or train on.
-2. **Fork any desktop, and profiles**: log in once, then branch many desktops from that state.
-3. **A smolvm HTTP API backend** (`smolvm serve`), so adf stops starting a CLI process for each
+2. **A smolvm HTTP API backend** (`smolvm serve`), so adf stops starting a CLI process for each
    runtime call.
-4. **A redesigned console.**
+3. **A redesigned console.**
 
 ## Repository layout
 
