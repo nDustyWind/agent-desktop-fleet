@@ -13,6 +13,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/recording"
 )
 
 // Fleet manages and drives desktops.
@@ -107,4 +108,17 @@ type EgressStatus struct {
 	DownTill map[string]time.Time `json:"proxies_down,omitempty"` // proxies tried last until then
 	// Note says what applying the rules took, such as restarting the desktop.
 	Note string `json:"note,omitempty"`
+}
+
+// Recordings keeps trajectories of desktops: every action with screen frames before and
+// after it. The daemon records; clients start, stop, read and export.
+type Recordings interface {
+	StartRecording(ctx context.Context, desktop string, o recording.StartOptions) (recording.Recording, error)
+	StopRecording(ctx context.Context, desktop string) (recording.Recording, error)
+	Recordings(ctx context.Context) ([]recording.Recording, error)
+	Recording(ctx context.Context, id string) (recording.Recording, []recording.Step, error)
+	RecordingFrame(ctx context.Context, id, frame string) ([]byte, error)
+	DeleteRecording(ctx context.Context, id string) error
+	// ExportRecording writes the recording as a zip.
+	ExportRecording(ctx context.Context, id string, w io.Writer) error
 }

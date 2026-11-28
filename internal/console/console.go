@@ -18,6 +18,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/recording"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
@@ -332,7 +333,7 @@ func (s *Server) handleInput(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	start := time.Now()
-	detail, err := applyInput(r.Context(), s.fleet.Computer(name), in)
+	detail, err := applyInput(recording.WithSource(r.Context(), activity.SourceConsole), s.fleet.Computer(name), in)
 	s.record(name, in.Kind, detail, start, err)
 	if err != nil {
 		writeErr(w, err)

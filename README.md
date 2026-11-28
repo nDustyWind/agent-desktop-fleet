@@ -38,6 +38,8 @@ fork adds:
   desktop.
 - **Forks and profiles**: copy a running desktop in a second or two, or save it (logged in, with
   its windows open) as a profile to start new desktops from.
+- **Recordings**: every action on a desktop, by agents, SDKs or people, with the screen before and
+  after it, exported as a zip to replay, review or train on.
 
 What has been tested, and what hasn't yet, is listed in
 [docs/architecture.md](docs/architecture.md#tested-and-not-yet-tested). In short, the daemon, guest
@@ -148,6 +150,7 @@ The tools:
 |---|---|
 | Desktops | `create_desktop`, `list_desktops`, `delete_desktop`, `start_desktop`, `pause_desktop`, `fleet_status` |
 | Forks and profiles | `fork_desktop`, `save_profile`, `list_profiles`, `delete_profile` |
+| Recordings | `recording_start`, `recording_stop`, `list_recordings` |
 | Computer use | `screenshot`, `click`, `move_mouse`, `drag`, `scroll`, `type_text`, `press_key`, `cursor_position`, `run_command` |
 | Browser | `browser_open`, `browser_tabs`, `browser_navigate`, `browser_snapshot`, `browser_act`, `browser_extract`, `browser_eval`, `browser_screenshot`, `browser_context`, `browser_close`, `browser_run` |
 | Egress | `egress_set`, `egress_status`, `egress_clear`, `egress_flows` |
@@ -241,6 +244,32 @@ adf profile rm shop             # desktops created from it keep working
 
 Measured on Windows with smolvm 1.35.4 (small alpine machines): a fork in 2 s, saving a profile in
 1.3 s, and a desktop from a profile in 0.9 s.
+
+## Record trajectories
+
+Record a desktop to keep every action on it, each with a frame of the screen before and after it:
+clicks, typing, keys, scrolls, screenshots, commands and browser actions, whether an agent, an SDK
+or a person in the console did them. Export a recording to replay it, review it or train on it.
+
+```sh
+adf record start w1 --note "book a flight"   # --redact-text keeps typed text out
+# ... agents work on w1 ...
+adf record stop w1
+adf record ls
+adf record show w1-20261128-101500           # the steps, one per line
+adf record export w1-20261128-101500         # a zip: recording.json, steps.jsonl, frames/
+```
+
+- **Each step** has its time, who acted (`agent`, `console`, `cua`, `api` or the name an SDK sends
+  in `X-Adf-Source`), the action and its parameters, whether it worked, and its frames.
+- **Frames are shared:** when actions come quickly, a step's after frame is the next step's
+  before frame. A screenshot an agent takes is itself the frame. So a run costs about one JPEG
+  per action.
+- **Agents** get `recording_start`, `recording_stop` and `list_recordings`.
+- **Recording runs in the daemon** and ends when the desktop is deleted. A daemon that stops
+  while recording keeps what it had; the recording is marked interrupted.
+- Recordings are kept under the adf folder (`%APPDATA%\adf\recordings` on Windows,
+  `~/Library/Application Support/adf/recordings` on macOS) until `adf record rm`.
 
 ## Egress: proxies, rotation and allow lists per desktop
 
@@ -464,11 +493,9 @@ ADF_SMOLVM=/path/to/smolvm go test -tags integration -run TestRealAgent ./intern
 
 ## Roadmap
 
-1. **Recordings and trajectories**: every action with before-and-after frames, to replay, review
-   or train on.
-2. **A smolvm HTTP API backend** (`smolvm serve`), so adf stops starting a CLI process for each
+1. **A smolvm HTTP API backend** (`smolvm serve`), so adf stops starting a CLI process for each
    runtime call.
-3. **A redesigned console.**
+2. **A redesigned console**, with a recording viewer.
 
 ## Repository layout
 

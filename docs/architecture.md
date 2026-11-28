@@ -186,6 +186,36 @@ Verified with real smolvm 1.35.4 VMs on Windows (`TestRealForkAndProfile`, alpin
 - bases are deleted with their last child;
 - a fork took 2.0 s, saving a profile 1.3 s, and a desktop from a profile 0.9 s.
 
+## Recordings
+
+A recording keeps every action on a desktop with a frame of the screen before and after it
+(`internal/recording`). It is a folder under `recordings/` in the adf folder:
+
+```
+recording.json   desktop, note, start and stop, counts, options
+steps.jsonl      one step per line: n, time, source, kind, action, params, ok, error,
+                 duration_ms, before, after, result
+frames/N.jpg     the frames steps point to
+```
+
+- **Where actions are caught:** the daemon wraps the fleet service it gives the API, MCP server
+  and console, so `Computer(name)` and `ExecStdin` pass through the recorder, and wraps the
+  browser manager the same way (opening tabs, navigating, `act`, `eval`, closing tabs; reading a
+  page is not a step). A desktop that is not recorded costs one map lookup per action.
+- **Who acted:** the API marks each request with its `X-Adf-Source` header or `api`, the MCP server
+  marks every call `agent` (server middleware), and the console marks its input `console`. Calls
+  with no source, such as the console's live previews and the daemon's own work, are not steps.
+- **Frames:** a step takes a before frame (a JPEG through the guest agent) as it starts. Its after
+  frame is the next step's before frame if that comes within 500 ms, and otherwise a frame taken
+  500 ms after it ended. A screenshot is a step whose image is the frame. So a quick run costs
+  about one frame per action.
+- **Privacy:** `redact_text` keeps typed text out (its length is kept). Proxy passwords in browser
+  steps are redacted. Results are capped at 16 KiB per step.
+- **Lifetime:** recording ends with `stop`, when the desktop is deleted, or when the daemon stops.
+  A daemon that finds a recording still marked active at start marks it interrupted.
+- **Forks:** recordings follow the desktop name, so they continue across a Windows fork's
+  continuation machine. A fork of a recorded desktop is not recorded unless it is recorded too.
+
 ## Windows
 
 - smolvm runs on the Windows Hypervisor Platform. `adf doctor` checks it through
@@ -205,7 +235,7 @@ Verified with real smolvm 1.35.4 VMs on Windows (`TestRealForkAndProfile`, alpin
 
 All routes need `Authorization: Bearer TOKEN` (from `daemon.json`). Errors are
 `{"error": "...", "kind": "..."}` with kinds such as `not_found`, `exists`, `no_capacity`,
-`invalid_name`, `invalid_input`, `not_forkable`, `no_profile`, `profile_exists`, `exit`, `runtime`, `transport` and `timeout`; the Go client turns
+`invalid_name`, `invalid_input`, `not_forkable`, `no_profile`, `profile_exists`, `recording`, `not_recording`, `no_recording`, `exit`, `runtime`, `transport` and `timeout`; the Go client turns
 them back into errors that `errors.Is` and `errors.As` recognize.
 
 | Route | |
@@ -216,6 +246,9 @@ them back into errors that `errors.Is` and `errors.As` recognize.
 | `GET /v1/desktops`, `POST /v1/desktops {"name", "profile"}` | list, create (from the template or a profile) |
 | `POST /v1/desktops/{name}/fork {"names"}` | running copies of a desktop |
 | `GET /v1/profiles`, `POST /v1/profiles {"name", "desktop"}`, `DELETE /v1/profiles/{name}` | profiles: list, save a desktop, delete |
+| `POST /v1/desktops/{name}/recording {"note", "redact_text"}`, `DELETE .../recording` | start recording a desktop, stop |
+| `GET /v1/recordings`, `GET /v1/recordings/{id}`, `DELETE /v1/recordings/{id}` | recordings: list, one with its steps, delete |
+| `GET /v1/recordings/{id}/frames/{frame}`, `GET .../export` | a frame (JPEG), the recording as a zip |
 | `DELETE /v1/desktops/{name}`, `POST .../start`, `.../stop`, `.../sleep` | lifecycle |
 | `POST /v1/desktops/{name}/act` | one action: `{"action": "click", "x": 10, "y": 20}` and the others in `api.Action` |
 | `GET /v1/desktops/{name}/screenshot?format=png\|jpeg&quality=N` | an image |
@@ -252,7 +285,7 @@ and Go client, through the CDP proxy the way Playwright uses it, and as MCP tool
 app's connection through the local proxy, an authenticating upstream, allow-list refusals, flows,
 strict mode's one restart (against a fake runtime), hidden passwords kept, and clean-up on delete;
 the gateway, upstream dialers and proxy server against real loopback servers; and a browser
-context's proxy login kept on the host, against real Edge. On a real
+context's proxy login kept on the host, against real Edge. Recordings are tested through the daemon's API (steps, sources, redaction, frames, export, deletion with the desktop) and as MCP tools, and the recorder on its own (shared frames, interrupted recordings, paths that escape). On a real
 Windows 11 PC: daemon autostart and detach, survival after the parent
 exits, one daemon after concurrent first commands, the console and token scoping, WHP detection,
 host stats, and `install.ps1` against a local release.
@@ -273,6 +306,5 @@ tests on a PC with 16 GB to confirm them.
 
 ## Next
 
-1. **Recordings and trajectories**, from the event bus plus before-and-after frames.
-2. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
+1. A **smolvm HTTP API backend** (`smolvm serve`) behind `fleet.Runtime`, to drop the remaining
    per-call CLI processes on Windows.

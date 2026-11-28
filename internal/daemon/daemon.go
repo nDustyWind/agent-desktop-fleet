@@ -35,6 +35,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/mcpserver"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/recording"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 )
 
@@ -113,13 +114,30 @@ func Run(ctx context.Context, cfg Config) error {
 	logPath := activityPath(cfg.Dir)
 	bus := &events.Bus{Log: &activity.Log{Path: logPath}}
 	bus.Seed()
-	svc := service.NewLocal(m)
+	raw := service.NewLocal(m)
+	rec := &recording.Recorder{Dir: filepath.Join(cfg.Dir, "recordings"),
+		Capture: func(ctx context.Context, desktop string) ([]byte, error) {
+			return raw.Computer(desktop).ScreenshotJPEG(ctx, 70)
+		}}
+	if err := rec.Load(); err != nil && cfg.Log != nil {
+		fmt.Fprintf(cfg.Log, "recordings: %v\n", err)
+	}
+	defer rec.StopAll(context.Background())
+	prevDeleted := m.Deleted
+	m.Deleted = func(name string) {
+		_, _ = rec.Stop(context.Background(), name) // a recording ends with its desktop
+		if prevDeleted != nil {
+			prevDeleted(name)
+		}
+	}
+	var svc service.Fleet = recordedFleet{Fleet: raw, rec: rec}
 	started := time.Now()
 	var br *browser.Manager
 	if cfg.Pool != nil { // the browser is reached through the guest agent
 		br = NewBrowser(m, cfg.Pool, cfg.Egress, cfg.Log)
 		defer br.Close()
 	}
+	recs := recordings{rec: rec, m: m}
 
 	info := func() api.Info {
 		return api.Info{
@@ -140,16 +158,18 @@ func Run(ctx context.Context, cfg Config) error {
 		},
 	}
 	if br != nil {
-		apiOpts.Browser = br
+		apiOpts.Browser = recordedBrowser{Manager: br, rec: rec}
 	}
+	apiOpts.Recordings = recs
 	if cfg.Egress != nil {
 		apiOpts.Egress = cfg.Egress
 	}
 	apiSrv := api.NewServer(apiOpts)
 	mcpOpts := mcpserver.Options{Version: cfg.Version, Settle: mcpserver.DefaultSettle, Activity: bus}
 	if br != nil {
-		mcpOpts.Browser = br
+		mcpOpts.Browser = recordedBrowser{Manager: br, rec: rec}
 	}
+	mcpOpts.Recordings = recs
 	if cfg.Egress != nil {
 		mcpOpts.Egress = cfg.Egress
 	}

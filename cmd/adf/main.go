@@ -291,6 +291,7 @@ func newRootCmd() *cobra.Command {
 	root.AddCommand(egressCommand(a))
 	root.AddCommand(forkCommand(a))
 	root.AddCommand(profileCommand(a))
+	root.AddCommand(recordCommand(a))
 	root.AddCommand(cuaServerCommand(a))
 	root.AddCommand(consoleCommand(a))
 	root.AddCommand(skillCommand())

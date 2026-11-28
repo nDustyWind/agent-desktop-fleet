@@ -20,6 +20,8 @@ Use one desktop for a single linear task. Don't create desktops you will not use
 
 When every piece needs the same setup (a login, an app installed, a page reached after many steps), do it once, then copy that desktop instead of repeating the setup: `fork_desktop` makes running copies of a desktop as it is now, and `save_profile` keeps it as a profile that `create_desktop` (with `profile`) starts new desktops from. `list_profiles` shows profiles saved earlier, which may already hold the login you need. Logins themselves are for the user: ask them to log in in the console, then save the profile.
 
+When the user wants a record of the work (a trajectory to replay, review or train on, or evidence of what was done), call `recording_start` on the desktop before acting and `recording_stop` after. Every action on it is then kept with the screen before and after it; pass `redact_text` when you will type passwords. Tell the user the recording ID, which `adf record export ID` saves as a zip.
+
 ## 2. Check the room
 
 Call `fleet_status` before creating several desktops. It reports how many more fit right now ("room for N more") and the limits. Plan for no more than that number. If the task has more pieces than room, run them in waves: start what fits, and when one finishes, delete its desktop and start the next. Don't try to raise the limits yourself.

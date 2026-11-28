@@ -48,6 +48,8 @@ type ServerOptions struct {
 	Browser BrowserBackend
 	// Egress serves the egress routes; nil leaves them out.
 	Egress service.Egress
+	// Recordings serves the recording routes; nil leaves them out.
+	Recordings service.Recordings
 }
 
 // Server serves the v1 API.
@@ -95,7 +97,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/shutdown", s.shutdown)
 	s.browserRoutes(mux)
 	s.egressRoutes(mux)
-	authed := httpauth.RequireToken(s.opts.Token, mux)
+	s.recordingRoutes(mux)
+	authed := httpauth.RequireToken(s.opts.Token, withSource(mux))
 	outer := http.NewServeMux()
 	outer.Handle("/", authed)
 	// The DevTools proxy checks the token itself: it also takes it from the URL.

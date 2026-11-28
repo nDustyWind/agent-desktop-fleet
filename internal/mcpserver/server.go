@@ -13,6 +13,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/image"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/recording"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/service"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
@@ -26,6 +27,8 @@ type Options struct {
 	Browser service.Browser
 	// Egress adds the egress_* tools; nil leaves them out.
 	Egress service.Egress
+	// Recordings adds the recording tools; nil leaves them out.
+	Recordings service.Recordings
 }
 
 // DefaultSettle gives pages a moment to react before the follow-up screenshot.
@@ -48,6 +51,12 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 	}, &mcp.ServerOptions{
 		Instructions: instructions(opts.Browser != nil),
 	})
+	// Everything done through MCP is done by an agent, for recordings.
+	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
+		return func(ctx context.Context, method string, req mcp.Request) (mcp.Result, error) {
+			return next(recording.WithSource(ctx, activity.SourceAgent), method, req)
+		}
+	})
 	t := &tools{fleet: f, opts: opts}
 	t.addLifecycle(server)
 	t.addForks(server)
@@ -55,6 +64,7 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 	t.addCommand(server)
 	t.addBrowser(server)
 	t.addEgress(server)
+	t.addRecordings(server)
 	return server
 }
 

@@ -18,6 +18,7 @@ import (
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/recording"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
@@ -110,6 +111,9 @@ const (
 	KindNotForkable   = "not_forkable"
 	KindNoProfile     = "no_profile"
 	KindProfileExists = "profile_exists"
+	KindRecording     = "recording"
+	KindNotRecording  = "not_recording"
+	KindNoRecording   = "no_recording"
 	KindNoAgent       = "no_agent"
 	KindBrowser       = "browser"
 )
@@ -143,6 +147,15 @@ func toWire(err error) (int, WireError) {
 		errors.Is(err, egress.ErrBadRules), errors.Is(err, egress.ErrBadProxy):
 		w.Kind = KindInvalidInput
 		return http.StatusBadRequest, w
+	case errors.Is(err, recording.ErrRecording):
+		w.Kind = KindRecording
+		return http.StatusConflict, w
+	case errors.Is(err, recording.ErrNotRecording):
+		w.Kind = KindNotRecording
+		return http.StatusConflict, w
+	case errors.Is(err, recording.ErrNoRecording):
+		w.Kind = KindNoRecording
+		return http.StatusNotFound, w
 	case errors.Is(err, fleet.ErrNotForkable):
 		w.Kind = KindNotForkable
 		return http.StatusConflict, w
@@ -219,6 +232,12 @@ func (e *RemoteError) Is(target error) bool {
 	case KindInvalidInput:
 		return target == computer.ErrInvalid || target == browser.ErrBadInput ||
 			target == egress.ErrBadRules || target == egress.ErrBadProxy
+	case KindRecording:
+		return target == recording.ErrRecording
+	case KindNotRecording:
+		return target == recording.ErrNotRecording
+	case KindNoRecording:
+		return target == recording.ErrNoRecording
 	case KindNotForkable:
 		return target == fleet.ErrNotForkable
 	case KindNoProfile:
