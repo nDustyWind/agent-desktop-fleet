@@ -185,14 +185,28 @@ func TestAgentsActOnRunningDesktops(t *testing.T) {
 	f := New(Options{})
 	f.Seed(map[string]string{"a": "running", "b": "stopped"})
 	rec := &memRec{}
-	cctx, cancel := context.WithTimeout(ctx, 300*time.Millisecond)
-	defer cancel()
-	f.RunAgents(cctx, rec, 5*time.Millisecond)
+	cctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() { f.RunAgents(cctx, rec, 5*time.Millisecond); close(done) }()
+	// Wait for a few actions rather than a fixed time: each one draws a screenshot, which is
+	// slow under the race detector.
+	deadline := time.Now().Add(20 * time.Second)
+	for {
+		rec.mu.Lock()
+		n := len(rec.ev)
+		rec.mu.Unlock()
+		if n >= 5 {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("only %d events in 20 s", n)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	<-done
 	rec.mu.Lock()
 	defer rec.mu.Unlock()
-	if len(rec.ev) < 5 {
-		t.Fatalf("only %d events", len(rec.ev))
-	}
 	for _, e := range rec.ev {
 		if e.Desktop != "a" || e.Source != activity.SourceAgent || e.Action == "" {
 			t.Fatalf("event = %+v", e)
