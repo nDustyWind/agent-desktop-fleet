@@ -14,6 +14,14 @@ skip.
 
 ### Fixed
 
+- Closing an isolated browser context (or finishing `browser run`) left it in the context
+  list as an empty ghost for good, because Chromium's last events for the closed tab
+  registered the context again. A session now ignores events for contexts it closed.
+- `key`, `press_key` and the Cua key commands reported success for a key name xdotool does
+  not know (xdotool exits 0 and only warns on stderr). They now fail with an invalid-input
+  error naming the key.
+- The refusal to fork a desktop that once had strict egress now explains that smolvm cannot
+  branch a machine that ever had an allow list.
 - Creating a desktop failed on Windows with "Windows checkpoint cannot capture active
   virtio-fs DAX mappings" once the template had run for a while. `adf` now restarts and
   re-warms the template once and retries.
