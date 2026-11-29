@@ -34,6 +34,8 @@ type Fake struct {
 	FrozenState string
 	// BranchErr, when set, is called for each Branch before it acts; a non-nil result fails it.
 	BranchErr func(o smolvm.BranchOpts) error
+	// PauseErr, when set, fails every Pause with this error.
+	PauseErr error
 }
 
 // New returns an empty Fake.
@@ -221,6 +223,9 @@ func (f *Fake) Pause(_ context.Context, name string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.record("pause " + name)
+	if f.PauseErr != nil {
+		return f.PauseErr
+	}
 	m, ok := f.Machines[name]
 	if !ok || m.State != "running" {
 		return fmt.Errorf("machine %s is not running", name)

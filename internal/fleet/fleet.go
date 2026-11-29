@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
@@ -132,6 +133,9 @@ type Manager struct {
 	// PauseUnsupported, when set, explains why desktops cannot be paused on this host. Sleep
 	// then stops desktops instead, and PauseIdle does nothing.
 	PauseUnsupported string
+	// pauseLearned holds the reason smolvm gave when it could not checkpoint a desktop, so
+	// that every later Sleep stops desktops instead of failing again. See PauseBlocked.
+	pauseLearned atomic.Value // string
 	// ListTTL lets machine lists be reused for this long. Every change the Manager makes
 	// invalidates the cached list, so a long TTL is only safe when this Manager is the only
 	// thing changing machines (the adf daemon). 0 lists afresh each time; concurrent callers
@@ -718,10 +722,36 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 // Sleep frees a running desktop's memory: it pauses the desktop where pausing works, and
 // stops it otherwise (files kept, open windows closed). It reports "paused" or "stopped".
 func (m *Manager) Sleep(ctx context.Context, name string) (string, error) {
-	if m.PauseUnsupported != "" {
+	if m.PauseBlocked() != "" {
 		return "stopped", m.Stop(ctx, name)
 	}
-	return "paused", m.Pause(ctx, name)
+	err := m.Pause(ctx, name)
+	if err != nil && m.learnPauseLimit(err) {
+		return "stopped", m.Stop(ctx, name)
+	}
+	return "paused", err
+}
+
+// PauseBlocked explains why desktops cannot be paused on this host, or returns "". It is
+// PauseUnsupported when that is set, and otherwise the limit smolvm reported the first time
+// a pause failed for a reason that will not go away (see learnPauseLimit).
+func (m *Manager) PauseBlocked() string {
+	if m.PauseUnsupported != "" {
+		return m.PauseUnsupported
+	}
+	s, _ := m.pauseLearned.Load().(string)
+	return s
+}
+
+// learnPauseLimit records err as the reason pausing is unavailable when it is smolvm
+// refusing to checkpoint this kind of machine (smolvm 1.35 on Windows cannot checkpoint a
+// machine whose root is a host-backed image layer), and reports whether it was.
+func (m *Manager) learnPauseLimit(err error) bool {
+	if err == nil || !strings.Contains(err.Error(), "does not support host-backed image layers") {
+		return false
+	}
+	m.pauseLearned.Store("smolvm cannot checkpoint these desktops on this computer")
+	return true
 }
 
 // Pause saves a running desktop's memory to disk and frees it. Any action resumes it.
@@ -1069,7 +1099,7 @@ func (m *Manager) Capacity(ctx context.Context) (Capacity, error) {
 // PauseIdle pauses running desktops whose latest action is older than idle. lastActive maps
 // desktop names to their latest action; desktops without one count from their creation.
 func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time, idle time.Duration, now time.Time) ([]string, error) {
-	if m.PauseUnsupported != "" {
+	if m.PauseBlocked() != "" {
 		return nil, nil
 	}
 	ms, err := m.machines(ctx)
@@ -1097,6 +1127,10 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 		err := m.RT.Pause(ctx, mc.Name)
 		m.changed(mc.Name)
 		if err != nil {
+			if m.learnPauseLimit(err) {
+				m.logf(ctx, "pausing is not available here (%v); idle desktops will keep running", err)
+				return paused, nil
+			}
 			m.logf(ctx, "could not pause %q: %v", name, err)
 			continue
 		}

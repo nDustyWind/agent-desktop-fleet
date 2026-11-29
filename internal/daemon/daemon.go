@@ -149,7 +149,7 @@ func Run(ctx context.Context, cfg Config) error {
 	info := func() api.Info {
 		return api.Info{
 			Version: cfg.Version, PID: os.Getpid(), OS: runtime.GOOS,
-			PauseUnsupported: m.PauseUnsupported, FreezeSource: m.FreezeSource,
+			PauseUnsupported: m.PauseBlocked(), FreezeSource: m.FreezeSource,
 			ConsoleURL: base + "/?t=" + consoleToken, MCPURL: base + "/mcp",
 			StartedAt: started.UTC().Format(time.RFC3339), AgentEmbedded: agentbin.Available(),
 			SmolvmAPI: cfg.Smolvm != nil && cfg.Smolvm.API.Up(),

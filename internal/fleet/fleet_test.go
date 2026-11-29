@@ -641,3 +641,72 @@ func TestCreateDoesNotRetryOtherBranchErrors(t *testing.T) {
 		t.Fatalf("branch attempts = %d, want 1", n)
 	}
 }
+
+const checkpointUnsupported = "config operation failed: checkpoint machine: the initial portable checkpoint profile does not support host-backed image layers; stop or detach these resources before capture"
+
+func TestSleepStopsWhenSmolvmCannotCheckpoint(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	for _, n := range []string{"a", "b"} {
+		if _, err := m.CreateDesktop(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.PauseErr = errors.New(checkpointUnsupported)
+	how, err := m.Sleep(ctx, "a")
+	if err != nil || how != "stopped" {
+		t.Fatalf("Sleep = %q, %v; want stopped, nil", how, err)
+	}
+	if m.PauseBlocked() == "" {
+		t.Fatal("the limit was not learned")
+	}
+	pauses := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-")
+	if how, err := m.Sleep(ctx, "b"); err != nil || how != "stopped" {
+		t.Fatalf("second Sleep = %q, %v", how, err)
+	}
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != pauses {
+		t.Fatalf("pause was tried again after it was learned to fail (%d -> %d)", pauses, n)
+	}
+}
+
+func TestSleepReportsOtherPauseErrors(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	rt.PauseErr = errors.New("disk full")
+	if how, err := m.Sleep(ctx, "a"); err == nil || how != "paused" {
+		t.Fatalf("Sleep = %q, %v; want the error", how, err)
+	}
+	if m.PauseBlocked() != "" {
+		t.Fatal("an unrelated error must not turn pausing off")
+	}
+}
+
+func TestPauseIdleStopsTryingWhenSmolvmCannotCheckpoint(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	for _, n := range []string{"a", "b"} {
+		if _, err := m.CreateDesktop(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := map[string]time.Time{"a": time.Unix(1, 0), "b": time.Unix(1, 0)}
+	rt.PauseErr = errors.New(checkpointUnsupported)
+	if _, err := m.PauseIdle(ctx, old, time.Minute, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != 1 {
+		t.Fatalf("pause attempts = %d, want 1", n)
+	}
+	if _, err := m.PauseIdle(ctx, old, time.Minute, time.Now().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != 1 {
+		t.Fatalf("pause attempts after the next sweep = %d, want 1", n)
+	}
+}

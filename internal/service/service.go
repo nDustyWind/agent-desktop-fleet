@@ -56,7 +56,7 @@ var _ Fleet = Local{}
 func NewLocal(m *fleet.Manager) Local { return Local{Manager: m} }
 
 // PauseUnsupported implements Fleet.
-func (l Local) PauseUnsupported() string { return l.Manager.PauseUnsupported }
+func (l Local) PauseUnsupported() string { return l.Manager.PauseBlocked() }
 
 // Computer implements Fleet.
 func (l Local) Computer(name string) computer.Actions { return l.Manager.Computer(name) }

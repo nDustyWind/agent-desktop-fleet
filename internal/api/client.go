@@ -238,14 +238,13 @@ func (c *Client) Capacity(ctx context.Context) (fleet.Capacity, error) {
 	return out, err
 }
 
-// PauseUnsupported implements service.Fleet. It asks the daemon once.
+// PauseUnsupported implements service.Fleet. It asks the daemon each time, because the
+// daemon can learn at run time that pausing does not work on this computer.
 func (c *Client) PauseUnsupported() string {
-	c.infoOnce.Do(func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		defer cancel()
-		c.info, _ = c.Info(ctx)
-	})
-	return c.info.PauseUnsupported
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	info, _ := c.Info(ctx)
+	return info.PauseUnsupported
 }
 
 // ExecStdin implements service.Fleet.
