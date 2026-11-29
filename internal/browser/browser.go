@@ -264,6 +264,7 @@ type session struct {
 	mu       sync.Mutex
 	pages    map[string]*page     // by target ID
 	contexts map[string]*bcontext // contexts other than the default, by browser context ID
+	disposed map[string]bool      // contexts this session closed, whose last events may still arrive
 	defaultC string               // the default context's ID, once seen
 }
 
@@ -291,7 +292,7 @@ type page struct {
 func (p *page) markReady() { p.readyOnce.Do(func() { close(p.ready) }) }
 
 func newSession(m *Manager, desktop string, conn *cdp.Conn) *session {
-	s := &session{m: m, desktop: desktop, conn: conn, pages: map[string]*page{}, contexts: map[string]*bcontext{}}
+	s := &session{m: m, desktop: desktop, conn: conn, pages: map[string]*page{}, contexts: map[string]*bcontext{}, disposed: map[string]bool{}}
 	conn.Subscribe(s.onEvent)
 	return s
 }
@@ -406,6 +407,11 @@ func (s *session) onEvent(ev cdp.Event) {
 
 // pageLocked returns the page for info, creating it. s.mu must be held.
 func (s *session) pageLocked(info targetInfo) *page {
+	if s.disposed[info.BrowserContextID] {
+		// A tab of a context this session closed: Chromium still reports it for a moment.
+		// Give it a page that is not kept, so it does not bring the context back.
+		return &page{targetID: info.TargetID, contextID: info.BrowserContextID, ready: make(chan struct{})}
+	}
 	p := s.pages[info.TargetID]
 	if p == nil {
 		p = &page{targetID: info.TargetID, ready: make(chan struct{})}
@@ -836,6 +842,7 @@ func (s *session) disposeContext(ctx context.Context, cid string) error {
 		defer bc.release()
 	}
 	delete(s.contexts, cid)
+	s.disposed[cid] = true
 	for id, p := range s.pages {
 		if p.contextID == cid {
 			delete(s.pages, id)

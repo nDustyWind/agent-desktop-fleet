@@ -301,6 +301,20 @@ func TestContextsAreIsolated(t *testing.T) {
 	if _, err := m.Snapshot(ctx, "d", ta.ID, SnapshotRequest{}); !errors.Is(err, ErrNoTab) {
 		t.Fatalf("a tab of a closed context = %v", err)
 	}
+	// Chromium still reports the closed context's tab for a moment; that must not bring the
+	// context back as one made by another client.
+	for i := 0; i < 8; i++ {
+		time.Sleep(100 * time.Millisecond)
+		list, err := m.Contexts(ctx, "d")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, c := range list {
+			if c.ID == a.ID {
+				t.Fatalf("closed context %s is listed again: %+v", a.ID, list)
+			}
+		}
+	}
 }
 
 // authProxy is an HTTP proxy that wants user:secret and sends every request to target,
