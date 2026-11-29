@@ -23,12 +23,17 @@ if [ $# -ge 2 ]; then shift 2; else shift $#; fi
 DIR=/root/.config/adf-chromium
 export DISPLAY=:1
 FLAGS="$*"
+# Newer Chromium builds do not write DevToolsActivePort for a fixed port, so DevTools is
+# also ready once Chromium has logged that it listens.
+ready() {
+  [ -f "$DIR/DevToolsActivePort" ] || grep -q "^DevTools listening on" /tmp/chromium.log 2>/dev/null
+}
 if [ "$MODE" = reload ]; then
   pgrep -f -- "--remote-debugging-port=$PORT" >/dev/null || { echo idle; exit 0; }
   [ "$(cat "$DIR/adf-flags" 2>/dev/null)" = "$FLAGS" ] && { echo running; exit 0; }
   MODE=restart
 fi
-if [ "$MODE" != restart ] && [ -f "$DIR/DevToolsActivePort" ] && pgrep -f -- "--remote-debugging-port=$PORT" >/dev/null &&
+if [ "$MODE" != restart ] && ready && pgrep -f -- "--remote-debugging-port=$PORT" >/dev/null &&
   [ "$(cat "$DIR/adf-flags" 2>/dev/null)" = "$FLAGS" ]; then
   echo running
   exit 0
@@ -40,7 +45,7 @@ if [ -z "$BIN" ]; then
 fi
 pkill -f -- "--remote-debugging-port=$PORT" 2>/dev/null || true
 mkdir -p "$DIR"
-rm -f "$DIR/DevToolsActivePort" "$DIR/SingletonLock" "$DIR/SingletonSocket" "$DIR/SingletonCookie"
+rm -f "$DIR/DevToolsActivePort" "$DIR/SingletonLock" "$DIR/SingletonSocket" "$DIR/SingletonCookie" /tmp/chromium.log
 printf %s "$FLAGS" > "$DIR/adf-flags"
 nohup "$BIN" --remote-debugging-port="$PORT" --remote-debugging-address=127.0.0.1 \
   --user-data-dir="$DIR" --no-first-run --no-default-browser-check --no-sandbox \
@@ -50,11 +55,11 @@ nohup "$BIN" --remote-debugging-port="$PORT" --remote-debugging-address=127.0.0.
   --disable-component-update --disable-sync --metrics-recording-only --no-pings \
   --window-position=0,0 --window-size=1280,800 "$@" about:blank >/tmp/chromium.log 2>&1 &
 i=0
-until [ -f "$DIR/DevToolsActivePort" ]; do
+until ready; do
   i=$((i + 1))
-  if [ "$i" -ge 300 ]; then
+  if [ "$i" -ge 600 ]; then
     echo "Chromium did not start; its log:" >&2
-    tail -n 20 /tmp/chromium.log >&2
+    grep -v "dbus/\|DBus" /tmp/chromium.log | tail -n 20 >&2
     exit 1
   fi
   sleep 0.05
