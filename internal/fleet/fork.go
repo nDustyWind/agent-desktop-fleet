@@ -233,7 +233,8 @@ func (m *Manager) branchDesktop(ctx context.Context, from, name string, freeze b
 	if err != nil {
 		return Desktop{}, err
 	}
-	err = m.RT.Branch(ctx, smolvm.BranchOpts{From: from, Name: machine, Labels: merge(m.desktopLabels(name), portLabels),
+	// Held shared like Create's branch, so a template restart never overlaps a fork.
+	_, err = m.branchShared(ctx, smolvm.BranchOpts{From: from, Name: machine, Labels: merge(m.desktopLabels(name), portLabels),
 		FreezeSource: freeze, Ports: ports, Branchable: m.Forkable})
 	m.changed(from)
 	m.changed(machine)

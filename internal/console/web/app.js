@@ -83,7 +83,8 @@ function humanSeconds(sec) {
 }
 
 // Where pausing is not available (Linux for now), the same button stops the desktop.
-const sleepWord = () => (state.status && state.status.pause_unsupported ? "Stop" : "Pause");
+// A single desktop smolvm cannot checkpoint (d.no_pause) is stopped too; the others still pause.
+const sleepWord = (d) => ((state.status && state.status.pause_unsupported) || (d && d.no_pause) ? "Stop" : "Pause");
 
 const describe = (e) => e.action.replaceAll("_", " ") + (e.detail ? " " + e.detail : "");
 // Agents reach desktops through adf mcp ("agent") or adf cua-server ("cua"); people through the console.
@@ -275,7 +276,7 @@ function updateTile(tile, d) {
   }
 
   const sleep = node.querySelector('[data-act="sleep"]');
-  const label = d.state === "running" ? sleepWord() : d.state === "paused" ? "Resume" : "Start";
+  const label = d.state === "running" ? sleepWord(d) : d.state === "paused" ? "Resume" : "Start";
   sleep.textContent = state.busy.get(d.name) || label;
   sleep.disabled = state.busy.has(d.name);
   sleep.setAttribute("aria-label", `${label} ${d.name}`);
@@ -399,7 +400,7 @@ function renderFocus() {
 
   const running = d && d.state === "running" && !state.busy.has(d.name);
   const sleep = $("sleep-btn");
-  sleep.textContent = state.busy.get(state.focus) || (!d || d.state === "running" ? sleepWord() : d.state === "paused" ? "Resume" : "Start");
+  sleep.textContent = state.busy.get(state.focus) || (!d || d.state === "running" ? sleepWord(d) : d.state === "paused" ? "Resume" : "Start");
   sleep.disabled = !d || d.state === "creating" || state.busy.has(state.focus);
   $("control-btn").disabled = !running;
   $("save-btn").disabled = !running;
@@ -482,7 +483,7 @@ async function sleepOrWake(name) {
   const d = desktop(name);
   if (!d || state.busy.has(name)) return;
   const pausing = d.state === "running";
-  state.busy.set(name, pausing ? (sleepWord() === "Stop" ? "Stopping" : "Pausing") : d.state === "paused" ? "Resuming" : "Starting");
+  state.busy.set(name, pausing ? (sleepWord(d) === "Stop" ? "Stopping" : "Pausing") : d.state === "paused" ? "Resuming" : "Starting");
   renderAll();
   try {
     const res = await api(`/api/desktops/${enc(name)}/${pausing ? "pause" : "start"}`, { method: "POST" });

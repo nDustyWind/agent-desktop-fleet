@@ -5,8 +5,10 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/fleet/fleettest"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/smolvm"
 )
 
 func forkManager(rt *fleettest.Fake, windows bool) *Manager {
@@ -295,6 +297,37 @@ func TestDesktopActionsReachTheContinuationAfterAFork(t *testing.T) {
 	for _, c := range execs {
 		if !strings.HasPrefix(c, "exec adf-a-2 ") {
 			t.Fatalf("an action on desktop a went to the wrong machine: %q (all: %v)", c, execs)
+		}
+	}
+}
+
+// A fork must never overlap a template restart: the restart stops the template, and a
+// branch running at that moment would see it half booted.
+func TestForkDoesNotOverlapTemplateRestart(t *testing.T) {
+	ctx := context.Background()
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := forkManager(rt, false)
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	rt.BranchDelay = 10 * time.Millisecond
+	rt.BranchErr = func(smolvm.BranchOpts) error {
+		if rt.Machines[TemplateName].State != "running" {
+			return errors.New("branched while the template was restarting")
+		}
+		return nil
+	}
+	errs := make(chan error, 6)
+	for _, n := range []string{"b", "c", "d"} {
+		go func() { _, err := m.Fork(ctx, "a", n); errs <- err }()
+	}
+	for i := 0; i < 3; i++ {
+		go func() { errs <- m.restartTemplateAfter(ctx, m.currentTemplateGen()) }()
+	}
+	for i := 0; i < 6; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
 		}
 	}
 }

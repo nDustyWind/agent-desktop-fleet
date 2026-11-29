@@ -504,6 +504,9 @@ type Desktop struct {
 	Profile string `json:"profile,omitempty"`
 	// Forkable reports whether the desktop runs as a branch source, so it can be forked.
 	Forkable bool `json:"forkable,omitempty"`
+	// NoPause reports that smolvm could not checkpoint this desktop, so it is stopped
+	// instead of paused. Other desktops still pause.
+	NoPause bool `json:"no_pause,omitempty"`
 }
 
 // WarmTemplate makes sure the template runs as a branch source with its desktop up,
@@ -664,7 +667,7 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 			continue
 		}
 		out = append(out, Desktop{Name: desktopName(mc), Machine: mc.Name, State: mc.State, Profile: mc.Labels[LabelProfile],
-			Forkable: mc.Labels[LabelForkable] == "1"})
+			Forkable: mc.Labels[LabelForkable] == "1", NoPause: m.pauseBadFor(mc.Name)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out, nil
@@ -770,19 +773,19 @@ func (m *Manager) Sleep(ctx context.Context, name string) (string, error) {
 	return "paused", err
 }
 
-// PauseBlocked explains why a desktop was or would be stopped instead of paused, or
-// returns "". It is PauseUnsupported when that is set (no desktop can pause), and otherwise
-// notes the desktops smolvm refused to checkpoint (see learnPauseLimit); the others still pause.
+// PauseBlocked explains why no desktop can be paused on this host, or returns "". It is
+// PauseUnsupported and nothing else: a desktop smolvm refused to checkpoint is reported
+// against that desktop alone (Desktop.NoPause), because the others still pause.
 func (m *Manager) PauseBlocked() string {
-	if m.PauseUnsupported != "" {
-		return m.PauseUnsupported
+	return m.PauseUnsupported
+}
+
+// NoPauseReason is what to tell a user whose desktop was stopped instead of paused.
+func NoPauseReason(platform string) string {
+	if platform != "" {
+		return platform
 	}
-	m.pauseMu.Lock()
-	defer m.pauseMu.Unlock()
-	if len(m.pauseBad) > 0 {
-		return "smolvm cannot checkpoint some desktops on this computer (they are stopped instead of paused)"
-	}
-	return ""
+	return "smolvm cannot checkpoint this desktop"
 }
 
 func (m *Manager) pauseBadFor(machine string) bool {
@@ -1213,4 +1216,11 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 		paused = append(paused, name)
 	}
 	return paused, nil
+}
+
+// currentTemplateGen returns the number of template restarts completed so far.
+func (m *Manager) currentTemplateGen() uint64 {
+	m.tplMu.RLock()
+	defer m.tplMu.RUnlock()
+	return m.tplGen
 }

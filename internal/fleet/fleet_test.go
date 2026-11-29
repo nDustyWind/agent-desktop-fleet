@@ -663,8 +663,12 @@ func TestSleepStopsWhenSmolvmCannotCheckpoint(t *testing.T) {
 	if err != nil || how != "stopped" {
 		t.Fatalf("Sleep = %q, %v; want stopped, nil", how, err)
 	}
-	if !strings.Contains(m.PauseBlocked(), "some desktops") {
-		t.Fatalf("the limit was not learned, or is described as host-wide: %q", m.PauseBlocked())
+	if m.PauseBlocked() != "" {
+		t.Fatalf("one unpausable desktop must not report a host-wide limit: %q", m.PauseBlocked())
+	}
+	ds, _ := m.List(ctx)
+	if len(ds) != 2 || !ds[0].NoPause || ds[1].NoPause {
+		t.Fatalf("only desktop a should be marked NoPause: %+v", ds)
 	}
 	pauses := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-")
 	if how, err := m.Sleep(ctx, "a"); err != nil || how != "stopped" {

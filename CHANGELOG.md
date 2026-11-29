@@ -42,7 +42,11 @@ skip.
   failed before another caller's restart finished does not restart it again.
 - One desktop that smolvm could not checkpoint ("host-backed image layers") made every desktop
   stop instead of pause, and idle pausing stop, until the daemon restarted. The limit is now
-  remembered per desktop and forgotten when a pause works or the desktop is deleted.
+  remembered per desktop (`no_pause` on that desktop in the list, so the console shows "Stop" only
+  for it) and forgotten when a pause works or the desktop is deleted. `pause_unsupported` and the
+  CLI's "idle desktops keep running" line now mean the whole platform cannot pause.
+- A fork now holds the template shared while it branches, like a create, so a template restart
+  cannot overlap it.
 - `browser_eval` (and `adf browser eval`) failed on a script that used `await` at its top level, which
   agents write all the time. It now runs such an expression inside an async function.
 - `press_key`, `key_down` and `key_up` lost xdotool's own message when it failed for a reason
