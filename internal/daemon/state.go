@@ -1,13 +1,16 @@
 package daemon
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
 )
 
 // State is what a running daemon publishes for clients: where its API is and the token for
@@ -63,6 +66,33 @@ func removeState(dir string, pid int) {
 	if s, err := ReadState(dir); err == nil && s.PID == pid {
 		_ = os.Remove(statePath(dir))
 	}
+}
+
+// stableToken returns the token kept in dir/name, creating it on first use. The console's
+// link carries one, and a page that stays open across a daemon restart (or a bookmarked
+// link) would be refused for good if every start made a new one. The file is as private as
+// the state file next to it.
+func stableToken(dir, name string) (string, error) {
+	path := filepath.Join(dir, name)
+	if b, err := os.ReadFile(path); err == nil {
+		if t := strings.TrimSpace(string(b)); len(t) == 64 {
+			if _, herr := hex.DecodeString(t); herr == nil {
+				return t, nil
+			}
+		}
+	}
+	t, err := httpauth.NewToken()
+	if err != nil {
+		return "", err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, []byte(t+"\n"), 0o600); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return "", err
+	}
+	return t, nil
 }
 
 // ErrRunning means another daemon holds the lock.

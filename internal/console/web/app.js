@@ -43,7 +43,9 @@ async function api(path, opts = {}) {
   const res = await fetch(path, { ...opts, headers: { ...(opts.headers || {}), Authorization: "Bearer " + token } });
   if (!res.ok) {
     let msg = res.status === 401
-      ? "This page needs the link that adf console printed. Open that link to connect."
+      ? (token
+        ? "adf refused this page's link; the daemon was probably set up again. Run adf console and open the new link."
+        : "This page needs the link that adf console printed. Open that link to connect.")
       : `The request failed with status ${res.status}.`;
     try {
       const body = await res.json();

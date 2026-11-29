@@ -96,7 +96,7 @@ func Run(ctx context.Context, cfg Config) error {
 			return err
 		}
 	}
-	consoleToken, err := httpauth.NewToken()
+	consoleToken, err := stableToken(cfg.Dir, "console.token")
 	if err != nil {
 		return err
 	}
