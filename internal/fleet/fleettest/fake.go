@@ -32,6 +32,8 @@ type Fake struct {
 	// FrozenState is the state a freeze-source branch leaves its source in: "paused" (the
 	// default) or "frozen", as smolvm 1.35 on Windows reports it.
 	FrozenState string
+	// BranchErr, when set, is called for each Branch before it acts; a non-nil result fails it.
+	BranchErr func(o smolvm.BranchOpts) error
 }
 
 // New returns an empty Fake.
@@ -113,6 +115,11 @@ func (f *Fake) Branch(_ context.Context, o smolvm.BranchOpts) error {
 		suffix += " branchable"
 	}
 	f.record(fmt.Sprintf("branch %s->%s %s%s", o.From, o.Name, labelString(o.Labels), suffix))
+	if f.BranchErr != nil {
+		if err := f.BranchErr(o); err != nil {
+			return err
+		}
+	}
 	if strings.Contains(o.Name, "--") {
 		return fmt.Errorf("clone name cannot contain consecutive hyphens") // as smolvm says
 	}

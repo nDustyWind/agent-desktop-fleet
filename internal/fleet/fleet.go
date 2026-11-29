@@ -327,6 +327,42 @@ func (m *Manager) ensureBranchSource(ctx context.Context, t *smolvm.Machine) err
 	return nil
 }
 
+// isCheckpointStateError reports whether err is smolvm refusing to checkpoint a machine
+// because of its running state (active virtio-fs DAX mappings on Windows), which a restart of
+// that machine clears.
+func isCheckpointStateError(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "DAX mappings")
+}
+
+// restartTemplate stops the template, boots it again as a branch source and brings its
+// desktop up, discarding any state that cannot be checkpointed.
+func (m *Manager) restartTemplate(ctx context.Context) error {
+	m.mu.Lock()
+	t, err := m.find(ctx, TemplateName)
+	if err == nil && t == nil {
+		err = errors.New("no desktop template yet: run 'adf init' first")
+	}
+	if err == nil && (t.State != "stopped" && t.State != "created") {
+		err = m.RT.Stop(ctx, TemplateName)
+		m.changed(TemplateName)
+		if err != nil {
+			err = fmt.Errorf("stop template: %w", err)
+		}
+	}
+	if err == nil {
+		err = m.RT.Start(ctx, TemplateName, true)
+		m.changed(TemplateName)
+		if err != nil {
+			err = fmt.Errorf("start template: %w", err)
+		}
+	}
+	m.mu.Unlock()
+	if err != nil {
+		return err
+	}
+	return m.WarmTemplate(ctx)
+}
+
 // EnsureTemplate creates and provisions the template if needed and leaves it running as a branch source.
 func (m *Manager) EnsureTemplate(ctx context.Context) error {
 	m.mu.Lock()
@@ -545,10 +581,21 @@ func (m *Manager) Create(ctx context.Context, name string, opts CreateOptions) (
 	if err != nil {
 		return Desktop{}, err
 	}
-	err = m.RT.Branch(ctx, smolvm.BranchOpts{
+	bo := smolvm.BranchOpts{
 		From: from, Name: machine, Labels: merge(m.desktopLabels(name), portLabels),
 		FreezeSource: freeze, Ports: ports, Branchable: m.Forkable,
-	})
+	}
+	err = m.RT.Branch(ctx, bo)
+	if err != nil && profile == nil && isCheckpointStateError(err) {
+		// A template that has run for a while (the first boot, provisioning, a warm desktop)
+		// can hold mappings smolvm on Windows cannot checkpoint. A clean restart clears
+		// them, so restart the template once, warm it again and retry.
+		m.logf(ctx, "the template cannot be checkpointed (%v); restarting it and trying again", err)
+		if rerr := m.restartTemplate(ctx); rerr != nil {
+			return Desktop{}, fmt.Errorf("branch desktop %q: %w (restarting the template: %v)", name, err, rerr)
+		}
+		err = m.RT.Branch(ctx, bo)
+	}
 	m.changed(machine) // also covers the template, which a freeze-source branch pauses
 	if err != nil {
 		return Desktop{}, fmt.Errorf("branch desktop %q: %w", name, err)

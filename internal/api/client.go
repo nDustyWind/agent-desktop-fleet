@@ -86,7 +86,7 @@ func readError(resp *http.Response) error {
 		return fromWire(we)
 	}
 	if resp.StatusCode == http.StatusUnauthorized {
-		return &RemoteError{Kind: KindUnauthorized, Message: "the adf daemon refused the token; restart it with 'adf daemon stop'"}
+		return &RemoteError{Kind: KindUnauthorized, Message: "the adf daemon refused the token; it was probably restarted, so run the command again (an 'adf mcp' server needs restarting only if this keeps happening)"}
 	}
 	return fmt.Errorf("adf daemon: %s: %s", resp.Status, strings.TrimSpace(string(b)))
 }

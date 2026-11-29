@@ -600,3 +600,44 @@ func TestEnsureTemplateFallsBackWhenPrebuiltIsUnavailable(t *testing.T) {
 		t.Fatal("the fallback must provision the template")
 	}
 }
+
+func TestCreateRestartsTemplateWhenCheckpointFails(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	fails := 1
+	rt.BranchErr = func(o smolvm.BranchOpts) error {
+		if fails > 0 {
+			fails--
+			return errors.New("fork checkpoint failed: fs: Windows checkpoint cannot capture active virtio-fs DAX mappings")
+		}
+		return nil
+	}
+	d, err := testManager(rt).CreateDesktop(ctx, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d.Machine != "adf-a" {
+		t.Fatalf("desktop = %+v", d)
+	}
+	calls := strings.Join(rt.Calls(), "\n")
+	for _, want := range []string{"stop adf-template", "start adf-template branchable=true", "exec adf-template desktop-start"} {
+		if !strings.Contains(calls, want) {
+			t.Fatalf("missing %q in calls:\n%s", want, calls)
+		}
+	}
+	if n := strings.Count(calls, "branch adf-template->adf-a"); n != 2 {
+		t.Fatalf("branch attempts = %d, want 2", n)
+	}
+}
+
+func TestCreateDoesNotRetryOtherBranchErrors(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	rt.BranchErr = func(smolvm.BranchOpts) error { return errors.New("disk full") }
+	if _, err := testManager(rt).CreateDesktop(ctx, "a"); err == nil {
+		t.Fatal("want error")
+	}
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "branch adf-template->adf-a"); n != 1 {
+		t.Fatalf("branch attempts = %d, want 1", n)
+	}
+}

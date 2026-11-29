@@ -1,0 +1,105 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+	"sync"
+	"syscall"
+)
+
+// Reauth returns the daemon's current address and token. A client calls it when the daemon
+// refuses its token or does not answer, which is what a restarted daemon looks like to a
+// long-running client such as 'adf mcp'.
+type Reauth func(ctx context.Context) (baseURL, token string, err error)
+
+// reauthTransport sends each request to the daemon's current address with its current token,
+// and when that fails because the daemon was restarted, asks for the new ones and tries once more.
+type reauthTransport struct {
+	next http.RoundTripper
+	fn   Reauth
+
+	mu    sync.Mutex
+	base  *url.URL // nil until the first refresh: requests go where they were built for
+	token string
+}
+
+func (t *reauthTransport) current() (*url.URL, string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.base, t.token
+}
+
+// aim returns a copy of req sent to base with token (either may be empty to keep the original).
+func aim(req *http.Request, base *url.URL, token string) (*http.Request, error) {
+	r := req.Clone(req.Context())
+	if base != nil {
+		u := *r.URL
+		u.Scheme, u.Host = base.Scheme, base.Host
+		r.URL, r.Host = &u, base.Host
+	}
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	if req.GetBody != nil {
+		body, err := req.GetBody()
+		if err != nil {
+			return nil, err
+		}
+		r.Body = body
+	}
+	return r, nil
+}
+
+func restartedDaemon(resp *http.Response, err error) bool {
+	if err != nil {
+		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+			strings.Contains(err.Error(), "actively refused") // Windows' wording
+	}
+	return resp.StatusCode == http.StatusUnauthorized
+}
+
+func (t *reauthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	base, token := t.current()
+	first, err := aim(req, base, token)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := t.next.RoundTrip(first)
+	if !restartedDaemon(resp, err) || (req.Body != nil && req.GetBody == nil) {
+		return resp, err
+	}
+	nb, nt, rerr := t.fn(req.Context())
+	if rerr != nil {
+		return resp, err
+	}
+	nu, perr := url.Parse(strings.TrimRight(nb, "/"))
+	if perr != nil || (base != nil && nu.Host == base.Host && nt == token) ||
+		(base == nil && nu.Host == req.URL.Host && nt == strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")) {
+		return resp, err // nothing changed, so a retry would fail the same way
+	}
+	t.mu.Lock()
+	t.base, t.token = nu, nt
+	t.mu.Unlock()
+	second, aerr := aim(req, nu, nt)
+	if aerr != nil {
+		return resp, err
+	}
+	if resp != nil {
+		resp.Body.Close()
+	}
+	return t.next.RoundTrip(second)
+}
+
+// SetReauth makes the client follow a restarted daemon: when the daemon refuses its token or
+// refuses the connection, it calls fn for the daemon's current address and token and retries
+// the request once.
+func (c *Client) SetReauth(fn Reauth) {
+	next := c.HTTP.Transport
+	if next == nil {
+		next = http.DefaultTransport
+	}
+	c.HTTP.Transport = &reauthTransport{next: next, fn: fn}
+}

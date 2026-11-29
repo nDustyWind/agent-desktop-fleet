@@ -20,6 +20,13 @@ func Find(ctx context.Context, dir string) (*api.Client, api.Info, error) {
 		return nil, api.Info{}, err
 	}
 	c := api.NewClient(st.APIURL, st.Token)
+	c.SetReauth(func(context.Context) (string, string, error) {
+		cur, err := ReadState(dir) // a restarted daemon publishes a new token
+		if err != nil {
+			return "", "", err
+		}
+		return cur.APIURL, cur.Token, nil
+	})
 	pctx, cancel := context.WithTimeout(ctx, 3*time.Second)
 	defer cancel()
 	info, err := c.Info(pctx)
