@@ -603,12 +603,36 @@ func (s *session) sessionOf(p *page) string {
 	return p.sessionID
 }
 
-// eval runs expression in the page's main frame and decodes its value into out. An expression
-// that uses await at its top level, which agents write often, is run inside an async function.
+// evalParams are the Runtime.evaluate parameters for a script. In replMode the result is not
+// returned by value: a promise that is the script's last value is not awaited in that mode, so
+// evalOnce settles the result itself.
+func evalParams(expression string, repl bool) map[string]any {
+	p := map[string]any{"expression": expression, "returnByValue": true, "awaitPromise": true, "userGesture": true}
+	if repl {
+		p["replMode"] = true
+		p["returnByValue"] = false
+		p["objectGroup"] = "adf-eval"
+	}
+	return p
+}
+
+// eval runs a script in the page's main frame and decodes its value into out. It uses the
+// protocol's replMode, which allows top-level await and statements and returns the value of the
+// last statement ("var a = 1; await 0; a"), and lets a later call declare the same `let` again.
+// A browser that rejects the flag gets the plain evaluation, with an async wrapper when the
+// script awaits at its top level.
 func (s *session) eval(ctx context.Context, p *page, expression string, out any) error {
-	err := s.evalOnce(ctx, p, expression, out)
+	err := s.evalOnce(ctx, p, expression, true, out)
+	if err != nil && !strings.HasPrefix(err.Error(), "script error") && (strings.Contains(err.Error(), "replMode") || strings.Contains(err.Error(), "Invalid parameters")) {
+		return s.evalPlain(ctx, p, expression, out)
+	}
+	return err
+}
+
+func (s *session) evalPlain(ctx context.Context, p *page, expression string, out any) error {
+	err := s.evalOnce(ctx, p, expression, false, out)
 	if err != nil && (strings.Contains(err.Error(), "await is only valid") || strings.Contains(err.Error(), "await is not defined")) {
-		err2 := s.evalOnce(ctx, p, "(async () => (\n"+expression+"\n))()", out)
+		err2 := s.evalOnce(ctx, p, "(async () => (\n"+expression+"\n))()", false, out)
 		// If the wrapped script does not parse either (statements, not an expression), the
 		// first error is the useful one; any other error is the script's own.
 		if err2 == nil || !strings.Contains(err2.Error(), "SyntaxError") {
@@ -618,32 +642,60 @@ func (s *session) eval(ctx context.Context, p *page, expression string, out any)
 	return err
 }
 
-func (s *session) evalOnce(ctx context.Context, p *page, expression string, out any) error {
-	var r struct {
-		Result struct {
-			Type        string          `json:"type"`
-			Value       json.RawMessage `json:"value"`
-			Description string          `json:"description"`
-		} `json:"result"`
-		ExceptionDetails *struct {
-			Text      string `json:"text"`
-			Exception *struct {
-				Description string `json:"description"`
-			} `json:"exception"`
-		} `json:"exceptionDetails"`
+type evalResult struct {
+	Result struct {
+		Type     string          `json:"type"`
+		Subtype  string          `json:"subtype"`
+		Value    json.RawMessage `json:"value"`
+		ObjectID string          `json:"objectId"`
+	} `json:"result"`
+	ExceptionDetails *struct {
+		Text      string `json:"text"`
+		Exception *struct {
+			Description string `json:"description"`
+		} `json:"exception"`
+	} `json:"exceptionDetails"`
+}
+
+func (r *evalResult) err() error {
+	d := r.ExceptionDetails
+	if d == nil {
+		return nil
 	}
-	err := s.conn.Call(ctx, s.sessionOf(p), "Runtime.evaluate", map[string]any{
-		"expression": expression, "returnByValue": true, "awaitPromise": true, "userGesture": true,
-	}, &r)
-	if err != nil {
+	msg := d.Text
+	if d.Exception != nil && d.Exception.Description != "" {
+		msg = d.Exception.Description
+	}
+	return fmt.Errorf("script error: %s", firstLine(msg))
+}
+
+func (s *session) evalOnce(ctx context.Context, p *page, expression string, repl bool, out any) error {
+	sid := s.sessionOf(p)
+	var r evalResult
+	if err := s.conn.Call(ctx, sid, "Runtime.evaluate", evalParams(expression, repl), &r); err != nil {
 		return err
 	}
-	if d := r.ExceptionDetails; d != nil {
-		msg := d.Text
-		if d.Exception != nil && d.Exception.Description != "" {
-			msg = d.Exception.Description
+	if err := r.err(); err != nil {
+		return err
+	}
+	if id := r.Result.ObjectID; repl && id != "" {
+		// Turn the remote object into a value, awaiting it first when it is a promise.
+		var v evalResult
+		var err error
+		if r.Result.Subtype == "promise" {
+			err = s.conn.Call(ctx, sid, "Runtime.awaitPromise", map[string]any{"promiseObjectId": id, "returnByValue": true}, &v)
+		} else {
+			err = s.conn.Call(ctx, sid, "Runtime.callFunctionOn", map[string]any{
+				"objectId": id, "functionDeclaration": "function() { return this }", "returnByValue": true}, &v)
 		}
-		return fmt.Errorf("script error: %s", firstLine(msg))
+		if err != nil {
+			return err
+		}
+		if err := v.err(); err != nil {
+			return err
+		}
+		r = v
+		_ = s.conn.Call(ctx, sid, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "adf-eval"}, nil)
 	}
 	if out == nil {
 		return nil

@@ -223,7 +223,7 @@ func browserCommand(a *app) *cobra.Command {
 
 	eval := &cobra.Command{
 		Use:   "eval NAME TAB EXPRESSION",
-		Short: "Evaluate JavaScript in a tab and print the value as JSON",
+		Short: "Run JavaScript (statements and await allowed) in a tab and print the last value as JSON",
 		Args:  cobra.ExactArgs(3),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			b, err := svc()
