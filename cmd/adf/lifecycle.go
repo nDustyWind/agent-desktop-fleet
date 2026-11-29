@@ -192,7 +192,7 @@ func lifecycleCommands(a *app) []*cobra.Command {
 					return err
 				}
 				if how == "stopped" {
-					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (pausing is not available here: %s)\n", name, a.fleet.PauseUnsupported())
+					fmt.Fprintf(cmd.OutOrStdout(), "stopped %s (pausing is not available here: %s)\n", name, fleet.NoPauseReason(a.fleet.PauseUnsupported()))
 					continue
 				}
 				fmt.Fprintln(cmd.OutOrStdout(), "paused", name)
