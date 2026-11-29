@@ -15,13 +15,26 @@ import (
 
 // Find returns a client for the running daemon, or an error if none answers.
 func Find(ctx context.Context, dir string) (*api.Client, api.Info, error) {
+	return find(ctx, dir, nil)
+}
+
+// find is Find with restart, when not nil, called to bring the daemon back if none runs.
+func find(ctx context.Context, dir string, restart func(context.Context) error) (*api.Client, api.Info, error) {
 	st, err := ReadState(dir)
 	if err != nil {
 		return nil, api.Info{}, err
 	}
 	c := api.NewClient(st.APIURL, st.Token)
-	c.SetReauth(func(context.Context) (string, string, error) {
+	c.SetReauth(func(ctx context.Context) (string, string, error) {
 		cur, err := ReadState(dir) // a restarted daemon publishes a new token
+		if restart != nil && (err != nil || !answers(ctx, cur)) {
+			// The daemon is gone (it was stopped, or crashed and left its state file): a
+			// command line would start a new one, so a long-running client such as
+			// 'adf mcp' does too.
+			if err = restart(ctx); err == nil {
+				cur, err = ReadState(dir)
+			}
+		}
 		if err != nil {
 			return "", "", err
 		}
@@ -47,9 +60,21 @@ type StartOptions struct {
 // Connect returns a client for the daemon, starting one in the background if none runs. A
 // started daemon keeps running after this process exits and logs to LogPath(dir).
 func Connect(ctx context.Context, dir string, o StartOptions) (*api.Client, api.Info, error) {
-	if c, info, err := Find(ctx, dir); err == nil {
+	restart := func(ctx context.Context) error {
+		if _, _, err := Find(ctx, dir); err == nil {
+			return nil // another client already brought it back
+		}
+		_, _, err := start(ctx, dir, o, nil)
+		return err
+	}
+	if c, info, err := find(ctx, dir, restart); err == nil {
 		return c, info, nil
 	}
+	return start(ctx, dir, o, restart)
+}
+
+// start spawns a daemon in the background and waits for it to answer.
+func start(ctx context.Context, dir string, o StartOptions, restart func(context.Context) error) (*api.Client, api.Info, error) {
 	if o.Exe == "" {
 		exe, err := os.Executable()
 		if err != nil {
@@ -71,21 +96,21 @@ func Connect(ctx context.Context, dir string, o StartOptions) (*api.Client, api.
 		return nil, api.Info{}, err
 	}
 	defer logf.Close()
-	exited, err := spawn(o.Exe, o.Args, logf)
+	exited, err := spawnDaemon(o.Exe, o.Args, logf)
 	if err != nil {
 		return nil, api.Info{}, fmt.Errorf("start the adf daemon: %w", err)
 	}
 
 	deadline := time.Now().Add(o.Wait)
 	for {
-		if c, info, err := Find(ctx, dir); err == nil {
+		if c, info, err := find(ctx, dir, restart); err == nil {
 			return c, info, nil
 		}
 		select {
 		case err := <-exited:
 			// Another client may have started a daemon at the same moment; this one then
 			// exits with ErrRunning, and the other one is the one to use.
-			if c, info, ferr := waitFind(ctx, dir, 5*time.Second); ferr == nil {
+			if c, info, ferr := waitFind(ctx, dir, restart, 5*time.Second); ferr == nil {
 				return c, info, nil
 			}
 			return nil, api.Info{}, fmt.Errorf("the adf daemon exited (%v): %s", err, tail(LogPath(dir)))
@@ -99,16 +124,19 @@ func Connect(ctx context.Context, dir string, o StartOptions) (*api.Client, api.
 	}
 }
 
-func waitFind(ctx context.Context, dir string, d time.Duration) (*api.Client, api.Info, error) {
+func waitFind(ctx context.Context, dir string, restart func(context.Context) error, d time.Duration) (*api.Client, api.Info, error) {
 	deadline := time.Now().Add(d)
 	for {
-		c, info, err := Find(ctx, dir)
+		c, info, err := find(ctx, dir, restart)
 		if err == nil || time.Now().After(deadline) {
 			return c, info, err
 		}
 		time.Sleep(100 * time.Millisecond)
 	}
 }
+
+// spawnDaemon is spawn; tests replace it with a daemon that runs in the test process.
+var spawnDaemon = spawn
 
 // spawn starts the daemon detached from this process and its console. On Windows it first
 // tries to leave this process's job object too, because terminals and agent hosts often kill
@@ -159,4 +187,12 @@ func Stop(ctx context.Context, dir string) error {
 		time.Sleep(100 * time.Millisecond)
 	}
 	return errors.New("the adf daemon did not stop within 10 s")
+}
+
+// answers reports whether the daemon described by st answers right now.
+func answers(ctx context.Context, st State) bool {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	_, err := api.NewClient(st.APIURL, st.Token).Info(ctx)
+	return err == nil
 }

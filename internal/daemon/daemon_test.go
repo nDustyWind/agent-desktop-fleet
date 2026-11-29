@@ -474,3 +474,61 @@ func (p pipeConnForTest) Close() error {
 	}
 	return nil
 }
+
+// A client that Connect returned follows its daemon even when it was stopped: the next call
+// starts a new one, like a command line does, instead of failing until someone else does.
+func TestConnectedClientRestartsAStoppedDaemon(t *testing.T) {
+	dir := t.TempDir()
+	var mu sync.Mutex
+	var stops []func()
+	starts := 0
+	old := spawnDaemon
+	defer func() { spawnDaemon = old }()
+	spawnDaemon = func(string, []string, *os.File) (<-chan error, error) {
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		ready := make(chan State, 1)
+		go func() {
+			done <- Run(ctx, Config{Manager: testManager(newRuntime()), Version: "test", Addr: "127.0.0.1:0", Dir: dir,
+				Ready: func(s State) { ready <- s }})
+		}()
+		mu.Lock()
+		starts++
+		var once sync.Once
+		stops = append(stops, func() { once.Do(func() { cancel(); <-done }) })
+		mu.Unlock()
+		select {
+		case <-ready:
+		case <-time.After(5 * time.Second):
+		}
+		return make(chan error), nil
+	}
+	defer func() {
+		mu.Lock()
+		defer mu.Unlock()
+		for _, stop := range stops {
+			stop()
+		}
+	}()
+
+	ctx := context.Background()
+	c, _, err := Connect(ctx, dir, StartOptions{Exe: "unused"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	first := stops[0]
+	mu.Unlock()
+	first() // the daemon stops, and with it its state file
+	if _, err := ReadState(dir); err == nil {
+		t.Fatal("a stopped daemon left its state file")
+	}
+	if _, err := c.Info(ctx); err != nil {
+		t.Fatalf("a call after the daemon stopped = %v, want the client to start a new daemon", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if starts != 2 {
+		t.Fatalf("daemons started = %d, want 2", starts)
+	}
+}

@@ -14,6 +14,9 @@ skip.
 
 ### Fixed
 
+- A long-running `adf mcp` server (or any client from `daemon.Connect`) stayed broken after the
+  daemon stopped or crashed, failing with "actively refused" until some command line started
+  a daemon again. Such a client now starts a new daemon on its next call, as the command line does.
 - Browser calls waited forever when Chromium in a desktop hung or ran out of memory (a heavy page
   in a 512 MB desktop did this), so `browser tabs`, `browser_eval` and the like never returned.
   A call without a deadline of its own now fails after two minutes, saying the browser did
