@@ -14,6 +14,8 @@ skip.
 
 ### Fixed
 
+- `adf exec` always exited with 1 when the guest command failed. It now exits with the
+  guest command's own status, so scripts can test it.
 - Closing an isolated browser context (or finishing `browser run`) left it in the context
   list as an empty ghost for good, because Chromium's last events for the closed tab
   registered the context again. A session now ignores events for contexts it closed.

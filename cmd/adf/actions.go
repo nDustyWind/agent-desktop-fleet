@@ -1,12 +1,14 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	"github.com/spf13/cobra"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/computer"
+	"github.com/CodeGeek04/agent-desktop-fleet/internal/runner"
 )
 
 func actionCommands(a *app) []*cobra.Command {
@@ -165,9 +167,23 @@ func actionCommands(a *app) []*cobra.Command {
 			if _, werr := cmd.OutOrStdout().Write(out); werr != nil && err == nil {
 				err = werr
 			}
+			var ee *runner.ExitError
+			if errors.As(err, &ee) && ee.Code > 0 && ee.Code < 256 {
+				// Scripts test the guest command's status, so pass it on as ours.
+				return &exitCodeError{code: ee.Code, err: err}
+			}
 			return err
 		},
 	}
 
 	return []*cobra.Command{screenshot, click, move, drag, scroll, typeCmd, key, cursor, execCmd}
 }
+
+// exitCodeError makes adf exit with code instead of 1, after printing err as usual.
+type exitCodeError struct {
+	code int
+	err  error
+}
+
+func (e *exitCodeError) Error() string { return e.err.Error() }
+func (e *exitCodeError) Unwrap() error { return e.err }
