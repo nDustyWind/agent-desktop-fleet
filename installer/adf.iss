@@ -67,22 +67,20 @@ Source: "{#StageDir}\README.md"; DestDir: "{app}"; Flags: ignoreversion
 ; stays in its own folder with the files it needs beside it.
 Source: "{#StageDir}\smolvm\*"; DestDir: "{app}\smolvm"; Flags: ignoreversion recursesubdirs createallsubdirs
 
-[Registry]
-; Remembers that this installer added the skill, so uninstalling removes only what it added.
-Root: HKCU; Subkey: "Software\adf-installer"; ValueType: dword; ValueName: "SkillInstalled"; ValueData: 1; Flags: uninsdeletekey; Tasks: skill
-
 [Icons]
 Name: "{autoprograms}\adf console"; Filename: "{app}\adf.exe"; Parameters: "console"; Comment: "Watch every adf desktop live"; Flags: runminimized
 
 [Run]
-Filename: "{app}\adf.exe"; Parameters: "skill install"; StatusMsg: "Adding the adf skill to your coding agents..."; Flags: runhidden; Tasks: skill
+; The skill task is not here: InstallSkill (in [Code]) checks whether the user already had the
+; skill before it installs it, and only then remembers that the installer added it.
 Filename: "{app}\adf.exe"; Parameters: "init"; StatusMsg: "Preparing the desktop template (about a minute)..."; Flags: runhidden; Tasks: init
 Filename: "{cmd}"; Parameters: "/k """"{app}\adf.exe"" doctor"""; Description: "Check that this computer can run desktops (adf doctor)"; Flags: postinstall nowait skipifsilent
 Filename: "{app}\adf.exe"; Parameters: "console"; Description: "Open the adf console"; Flags: postinstall nowait skipifsilent unchecked runminimized
 
 [UninstallRun]
 Filename: "{app}\adf.exe"; Parameters: "daemon stop"; Flags: runhidden; RunOnceId: "StopDaemon"
-Filename: "{app}\adf.exe"; Parameters: "skill uninstall"; Flags: runhidden; RunOnceId: "RemoveSkill"; Check: SkillAddedByInstaller
+; "skill uninstall" is run by CurUninstallStepChanged, only when the installer added the skill.
+; (A Check here would be evaluated at install time, before the flag exists.)
 
 [UninstallDelete]
 Type: filesandordirs; Name: "{app}\smolvm"
@@ -137,11 +135,39 @@ begin
   RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths);
 end;
 
+const
+  FlagKey = 'Software\adf-installer';
+
 function SkillAddedByInstaller: Boolean;
 var
   Value: Cardinal;
 begin
-  Result := RegQueryDWordValue(HKEY_CURRENT_USER, 'Software\adf-installer', 'SkillInstalled', Value) and (Value = 1);
+  Result := RegQueryDWordValue(HKEY_CURRENT_USER, FlagKey, 'SkillInstalled', Value) and (Value = 1);
+  Log('skill flag set by the installer: ' + IntToStr(Ord(Result)));
+end;
+
+// InstallSkill runs "adf skill install" and remembers that the installer added the skill, so
+// uninstalling removes only what it added. If the user already had the skill, it is theirs: the
+// flag stays unset. "adf skill status" exits 0 when the skill is installed and 1 when it is
+// not; any other result (it could not run) counts as "theirs", the safe side. A flag left by
+// an earlier install of ours is kept, so an upgrade does not forget it.
+procedure InstallSkill;
+var
+  Exe: string;
+  Code: Integer;
+  Already, Ran: Boolean;
+begin
+  Exe := ExpandConstant('{app}\adf.exe');
+  Ran := Exec(Exe, 'skill status', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  Already := not (Ran and (Code = 1));
+  Log('adf skill status: ran=' + IntToStr(Ord(Ran)) + ' exit=' + IntToStr(Code) + ' already installed=' + IntToStr(Ord(Already)));
+  if Exec(Exe, 'skill install', '', SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0) then
+  begin
+    if (not Already) or SkillAddedByInstaller then
+      RegWriteDWordValue(HKEY_CURRENT_USER, FlagKey, 'SkillInstalled', 1);
+  end
+  else
+    Log('adf skill install failed, exit ' + IntToStr(Code));
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
@@ -162,14 +188,24 @@ begin
   begin
     AddToPath(ExpandConstant('{app}'));
     AddToPath(ExpandConstant('{app}\smolvm'));
+    if WizardIsTaskSelected('skill') then
+      InstallSkill;
   end;
 end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var
+  Code: Integer;
 begin
+  if CurUninstallStep = usUninstall then
+  begin
+    if SkillAddedByInstaller then
+      Exec(ExpandConstant('{app}\adf.exe'), 'skill uninstall', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  end;
   if CurUninstallStep = usPostUninstall then
   begin
     RemoveFromPath(ExpandConstant('{app}'));
     RemoveFromPath(ExpandConstant('{app}\smolvm'));
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, FlagKey);
   end;
 end;

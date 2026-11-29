@@ -69,6 +69,11 @@ skip.
   inherited access list. The files are now limited to the current user on Windows, the token
   is replaced automatically after 30 days, and `adf console --new-token` replaces it at once
   (it restarts the daemon; desktops keep running) so an old link is refused.
+- Uninstalling the Windows installer removed the user's own copy of the adf skill when they had
+  installed it themselves and ticked the skill task. The installer now asks the new
+  `adf skill status` (exit 0 installed, 1 not) before installing and only remembers the skill as
+  its own when it was not there. `scripts/test-installer.ps1` covers both cases and no longer
+  lets its uninstall step stop a running daemon.
 - `browser_eval` (and `adf browser eval`) failed on a script that used `await` at its top level, which
   agents write all the time. It now runs the script in the protocol's REPL mode, so statements
   and top-level `await` both work (`var a = 1; await 0; a`), the same `let` can be declared in

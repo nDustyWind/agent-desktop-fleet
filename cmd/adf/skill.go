@@ -175,7 +175,54 @@ func skillCommand() *cobra.Command {
 		Long: "The adf skill teaches a coding agent to split a task across desktops, stay within this computer's\n" +
 			"limits, run desktops in parallel, hand control to you for logins or payments, and clean up.",
 	}
-	cmd.AddCommand(skillInstallCommand(), skillUninstallCommand(), skillShowCommand())
+	cmd.AddCommand(skillInstallCommand(), skillUninstallCommand(), skillStatusCommand(), skillShowCommand())
+	return cmd
+}
+
+// installedSkillDirs returns the skill folders (dir/<skills.Name>) that hold a SKILL.md, in
+// the folders detected for this user, or in dirs when given.
+func installedSkillDirs(e skillEnv, dirs []string) []string {
+	targets := detectSkillTargets(e)
+	if len(dirs) > 0 {
+		targets = nil
+		for _, d := range dirs {
+			targets = append(targets, skillTarget{agents: []string{"custom folder"}, dir: d})
+		}
+	}
+	var found []string
+	for _, t := range targets {
+		p := filepath.Join(t.dir, skills.Name)
+		if e.exists(filepath.Join(p, "SKILL.md")) {
+			found = append(found, p)
+		}
+	}
+	return found
+}
+
+// skillStatusCommand reports whether the skill is installed anywhere, by exit code so the
+// Windows installer can ask before it installs: 0 installed, 1 not installed.
+func skillStatusCommand() *cobra.Command {
+	var dirs []string
+	cmd := &cobra.Command{
+		Use:   "status",
+		Short: "Say whether the skill is installed (exit 0) or not (exit 1) in any skills folder",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			e, err := realSkillEnv()
+			if err != nil {
+				return err
+			}
+			found := installedSkillDirs(e, dirs)
+			if len(found) == 0 {
+				return &exitCodeError{code: 1, err: fmt.Errorf("the adf skill is not installed in any skills folder found")}
+			}
+			for _, p := range found {
+				fmt.Fprintf(cmd.OutOrStdout(), "installed: %s\n", tilde(e.home, p))
+			}
+			return nil
+		},
+	}
+	cmd.Flags().StringArrayVar(&dirs, "dir", nil, "check this skills folder instead of detecting agents (repeatable)")
 	return cmd
 }
 

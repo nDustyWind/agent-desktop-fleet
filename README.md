@@ -166,6 +166,7 @@ be on your PATH.
 
 ```sh
 adf skill install            # copies the skill into every agent it finds (--dry-run to preview)
+adf skill status             # exit 0 if the skill is installed, 1 if not
 ```
 
 Or with the `skills` CLI: `npx skills add nDustyWind/agent-desktop-fleet --skill adf-desktops`.
