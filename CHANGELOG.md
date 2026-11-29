@@ -36,6 +36,11 @@ skip.
 
 ### Fixed
 
+- Uninstalling the Windows installer removed the user's own copy of the adf skill when they had
+  installed it themselves and ticked the skill task. The installer now asks the new
+  `adf skill status` (exit 0 installed, 1 not) before installing and only remembers the skill as
+  its own when it was not there. `scripts/test-installer.ps1` covers both cases and no longer
+  lets its uninstall step stop a running daemon.
 - `browser_eval` (and `adf browser eval`) failed on a script that used `await` at its top level, which
   agents write all the time. It now runs such an expression inside an async function.
 - `press_key`, `key_down` and `key_up` lost xdotool's own message when it failed for a reason

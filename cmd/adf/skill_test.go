@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -140,5 +141,49 @@ func TestMCPHintsQuoteWindowsPaths(t *testing.T) {
 	}
 	if !strings.Contains(hints, `"command":"C:\\Program Files\\adf\\adf.exe"`) {
 		t.Errorf("the Cursor JSON must escape backslashes:\n%s", hints)
+	}
+}
+
+func TestInstalledSkillDirs(t *testing.T) {
+	e := fakeHome(t, nil, ".claude", ".codex")
+	if got := installedSkillDirs(e, nil); len(got) != 0 {
+		t.Fatalf("got %v before any install, want none", got)
+	}
+	if _, err := installSkill(filepath.Join(e.home, ".claude", "skills"), skills.Desktops); err != nil {
+		t.Fatal(err)
+	}
+	got := installedSkillDirs(e, nil)
+	if len(got) != 1 || got[0] != filepath.Join(e.home, ".claude", "skills", skills.Name) {
+		t.Fatalf("got %v, want only Claude Code's copy", got)
+	}
+	if got := installedSkillDirs(e, []string{filepath.Join(e.home, "elsewhere")}); len(got) != 0 {
+		t.Fatalf("--dir elsewhere reported %v, want none", got)
+	}
+	var out bytes.Buffer
+	if err := runSkillInstall(&out, e, nil, false, "adf"); err != nil {
+		t.Fatal(err)
+	}
+	if got := installedSkillDirs(e, nil); len(got) != 2 {
+		t.Fatalf("got %v after install, want both folders", got)
+	}
+}
+
+func TestSkillStatusExitCode(t *testing.T) {
+	dir := t.TempDir()
+	run := func() error {
+		cmd := skillStatusCommand()
+		cmd.SetOut(&bytes.Buffer{})
+		cmd.SetArgs([]string{"--dir", dir})
+		return cmd.Execute()
+	}
+	var ec *exitCodeError
+	if err := run(); !errors.As(err, &ec) || ec.code != 1 {
+		t.Fatalf("status with no skill = %v, want exit code 1", err)
+	}
+	if _, err := installSkill(dir, skills.Desktops); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(); err != nil {
+		t.Fatalf("status with the skill installed = %v, want success", err)
 	}
 }

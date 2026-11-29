@@ -93,7 +93,7 @@ jobs:
         run: |
           gh release download $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --dir dist --clobber
           $hash = (Get-FileHash -Algorithm SHA256 dist/adf-setup-windows-x64.exe).Hash.ToLower()
-          $sums = Get-Content dist/checksums.txt | Where-Object { $_ -notmatch 'adf-setup-windows-x64.exe' }
+          $sums = @(Get-Content dist/checksums.txt | Where-Object { $_ -notmatch 'adf-setup-windows-x64\.exe' })
           # LF endings on every line, so that sha256sum -c reads the file names exactly.
           [System.IO.File]::WriteAllText("$PWD/dist/checksums.txt", (($sums + "$hash  adf-setup-windows-x64.exe") -join "`n") + "`n")
           gh release upload $env:GITHUB_REF_NAME dist/adf-setup-windows-x64.exe dist/checksums.txt --repo $env:GITHUB_REPOSITORY --clobber
