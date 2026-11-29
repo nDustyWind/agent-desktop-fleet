@@ -11,7 +11,6 @@ googleadservices.com
 adservice.google.com
 adtrafficquality.google
 google-analytics.com
-analytics.google.com
 
 # Ad exchanges, SSPs and DSPs
 adnxs.com
@@ -44,7 +43,6 @@ ad-delivery.net
 adsymptotic.com
 pub.network
 primis.tech
-btloader.com
 bounceexchange.com
 dianomi.com
 

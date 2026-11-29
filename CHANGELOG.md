@@ -12,6 +12,14 @@ skip.
 
 ## [Unreleased]
 
+### Fixed
+
+- `--block-trackers` now also refuses a name whose CNAME chain leads to a listed tracker host
+  (CNAME cloaking) on direct connections; results are cached and a failed or slow lookup allows
+  the connection. Not covered, and now documented: tracker IP literals, and any connection
+  through an upstream proxy (adf does not resolve the name there). It no longer blocks
+  `analytics.google.com` (the Analytics app itself) or `btloader.com`.
+
 ### Changed
 
 - Chromium in a desktop now runs lean: site isolation is off and renderers are capped. One

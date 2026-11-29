@@ -42,6 +42,7 @@ type Gateway struct {
 	flows  map[string]*flowRing
 	totals map[string]*Totals
 	extra  map[string]map[string][]string // unsaved routes per desktop, such as a browser context's
+	cnames map[string]cnameEntry          // CNAME-cloaking check results (see cname.go)
 	nextID atomic.Uint64
 }
 
@@ -317,6 +318,11 @@ func (g *Gateway) dialDirect(ctx context.Context, host, port string, rules Rules
 	if a, err := netip.ParseAddr(host); err == nil {
 		addrs = []netip.Addr{a}
 	} else {
+		if rules.BlockTrackers {
+			if t := g.cloakedTracker(ctx, host); t != "" {
+				return nil, &proxy.DeniedError{Reason: fmt.Sprintf("%s is an alias of %s, which is on the ad and tracker block list", host, t)}
+			}
+		}
 		addrs, err = g.resolver().LookupNetIP(ctx, "ip", host)
 		if err != nil {
 			return nil, fmt.Errorf("look up %s: %w", host, err)

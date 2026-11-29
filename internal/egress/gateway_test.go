@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/egress/proxy"
 )
@@ -21,6 +22,29 @@ type fakeNet struct {
 	names map[string][]string // host name to addresses
 	route map[string]string   // "ip:port" to a local address
 	dials []string
+
+	cnames     map[string]string // host name to its next CNAME target
+	cnameErr   bool              // LookupCNAME fails
+	cnameSlow  bool              // LookupCNAME blocks until its context ends
+	cnameCalls int
+}
+
+func (n *fakeNet) LookupCNAME(ctx context.Context, host string) (string, error) {
+	n.mu.Lock()
+	n.cnameCalls++
+	fail, slow, to := n.cnameErr, n.cnameSlow, n.cnames[host]
+	n.mu.Unlock()
+	if slow {
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	if fail {
+		return "", errors.New("servfail")
+	}
+	if to == "" {
+		return host + ".", nil
+	}
+	return to + ".", nil
 }
 
 func (n *fakeNet) LookupNetIP(_ context.Context, _, host string) ([]netip.Addr, error) {
@@ -449,5 +473,66 @@ func TestIsTracker(t *testing.T) {
 	}
 	if n := TrackerCount(); n < 80 {
 		t.Fatalf("the built-in list has %d hosts; was it embedded?", n)
+	}
+}
+
+func TestBlockTrackersCNAMECloaking(t *testing.T) {
+	g, fn, _ := newGateway(t)
+	fn.names["metrics.example.test"] = []string{"203.0.113.5"}
+	fn.names["hop.example.test"] = []string{"203.0.113.5"}
+	fn.names["slow.example.test"] = []string{"203.0.113.5"}
+	fn.cnames = map[string]string{
+		"metrics.example.test": "x.omtrdc.net",
+		"hop.example.test":     "mid.cdn.test",
+		"mid.cdn.test":         "ads.doubleclick.net",
+	}
+	if _, err := g.Set("d", Rules{BlockTrackers: true}); err != nil {
+		t.Fatal(err)
+	}
+	// A chain ending at a listed host is refused, naming both hosts.
+	wantDenied(t, g, "d", proxy.Request{Target: "hop.example.test:80"}, "hop.example.test is an alias of ads.doubleclick.net")
+	// A clean alias and a plain name pass.
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "metrics.example.test:80"}))
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "site.test:80"}))
+
+	// Results are cached: a repeat adds no lookup.
+	fn.mu.Lock()
+	before := fn.cnameCalls
+	fn.mu.Unlock()
+	wantDenied(t, g, "d", proxy.Request{Target: "hop.example.test:80"}, "alias of")
+	fn.mu.Lock()
+	after := fn.cnameCalls
+	fn.mu.Unlock()
+	if after != before {
+		t.Fatalf("repeat connection did a CNAME lookup (%d -> %d)", before, after)
+	}
+
+	// Lookup failure and timeout allow the connection.
+	fn.mu.Lock()
+	fn.cnameErr = true
+	fn.mu.Unlock()
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "other.test:80"}))
+	fn.mu.Lock()
+	fn.cnameErr, fn.cnameSlow = false, true
+	fn.mu.Unlock()
+	start := time.Now()
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "slow.example.test:80"}))
+	if d := time.Since(start); d > 3*time.Second {
+		t.Fatalf("slow CNAME lookup took %v", d)
+	}
+
+	// Without BlockTrackers no CNAME lookup is made.
+	fn.mu.Lock()
+	fn.cnameSlow = false
+	before = fn.cnameCalls
+	fn.mu.Unlock()
+	if _, err := g.Set("e", Rules{}); err != nil {
+		t.Fatal(err)
+	}
+	roundTrip(t, connectOK(t, g, "e", proxy.Request{Target: "hop.example.test:80"}))
+	fn.mu.Lock()
+	defer fn.mu.Unlock()
+	if fn.cnameCalls != before {
+		t.Fatal("CNAME lookup made without BlockTrackers")
 	}
 }

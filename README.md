@@ -348,6 +348,12 @@ How it works:
   ([`internal/egress/trackers.txt`](internal/egress/trackers.txt)). It leaves CDNs, consent tools,
   captchas and tag managers alone. News and video pages then load a fraction of the scripts: one
   ad-heavy front page went from 1.7 GB to 1.05 GB of a desktop's memory with the same content.
+  Limits: the list matches host names. A tracker requested by IP literal is not blocked (there
+  is no usable list of tracker addresses). For direct connections adf also follows a name's CNAME
+  chain and refuses a first-party-looking alias of a listed host (CNAME cloaking); that lookup
+  is cached, capped at 1.5 s, and a failed lookup allows the connection. Through an upstream
+  proxy adf does not resolve the name, so only the requested name is checked and cloaking is
+  not caught.
 - **Saved rules:** rules are kept in adf's data folder and come back when the daemon restarts.
   They are removed with their desktop.
 
