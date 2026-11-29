@@ -186,12 +186,15 @@ func (m *Manager) Health(ctx context.Context, desktop string) string {
 	if m.opts.Dial == nil {
 		return HealthOff
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
 	defer cancel()
 	_, err := cdp.FetchVersion(ctx, m.dialer(desktop), m.addr())
 	switch {
 	case err == nil:
 		return HealthOK
+	case parent.Err() != nil:
+		return "" // the caller gave up first, so nothing is known about the browser
 	case ctx.Err() != nil:
 		return HealthUnresponsive
 	default:
@@ -600,8 +603,22 @@ func (s *session) sessionOf(p *page) string {
 	return p.sessionID
 }
 
-// eval runs expression in the page's main frame and decodes its value into out.
+// eval runs expression in the page's main frame and decodes its value into out. An expression
+// that uses await at its top level, which agents write often, is run inside an async function.
 func (s *session) eval(ctx context.Context, p *page, expression string, out any) error {
+	err := s.evalOnce(ctx, p, expression, out)
+	if err != nil && (strings.Contains(err.Error(), "await is only valid") || strings.Contains(err.Error(), "await is not defined")) {
+		err2 := s.evalOnce(ctx, p, "(async () => (\n"+expression+"\n))()", out)
+		// If the wrapped script does not parse either (statements, not an expression), the
+		// first error is the useful one; any other error is the script's own.
+		if err2 == nil || !strings.Contains(err2.Error(), "SyntaxError") {
+			return err2
+		}
+	}
+	return err
+}
+
+func (s *session) evalOnce(ctx context.Context, p *page, expression string, out any) error {
 	var r struct {
 		Result struct {
 			Type        string          `json:"type"`
@@ -872,7 +889,9 @@ func (s *session) disposeContext(ctx context.Context, cid string) error {
 		defer bc.release()
 	}
 	delete(s.contexts, cid)
-	s.disposed[cid] = true
+	if err == nil {
+		s.disposed[cid] = true // only a context that is really gone; a live one keeps its pages
+	}
 	for id, p := range s.pages {
 		if p.contextID == cid {
 			delete(s.pages, id)

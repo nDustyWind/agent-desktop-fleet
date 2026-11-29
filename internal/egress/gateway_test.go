@@ -427,20 +427,21 @@ func TestBlockTrackers(t *testing.T) {
 
 func TestIsTracker(t *testing.T) {
 	for host, want := range map[string]bool{
-		"doubleclick.net":              true,
-		"ad.doubleclick.net":           true,
-		"AD.DoubleClick.NET.":          true,
-		"ep1.adtrafficquality.google":  true,
-		"browser-intake-datadoghq.com": true,
-		"notdoubleclick.net":           false, // a lookalike is not a subdomain
-		"doubleclick.net.example.com":  false,
-		"example.com":                  false,
-		"cdnjs.cloudflare.com":         false,
-		"fonts.gstatic.com":            false,
-		"cdn.cookielaw.org":            false, // consent tools stay reachable
-		"www.googletagmanager.com":     false, // sites use it to run their own code
-		"google.com":                   false,
-		"":                             false,
+		"doubleclick.net":                   true,
+		"ad.doubleclick.net":                true,
+		"AD.DoubleClick.NET.":               true,
+		"ep1.adtrafficquality.google":       true,
+		"securepubads.g.doubleclick.net":    true,
+		"notdoubleclick.net":                false, // a lookalike is not a subdomain
+		"doubleclick.net.example.com":       false,
+		"example.com":                       false,
+		"cdnjs.cloudflare.com":              false,
+		"fonts.gstatic.com":                 false,
+		"cdn.cookielaw.org":                 false, // consent tools stay reachable
+		"fundingchoicesmessages.google.com": false,
+		"www.googletagmanager.com":          false, // sites use it to run their own code
+		"google.com":                        false,
+		"":                                  false,
 	} {
 		if got := IsTracker(host); got != want {
 			t.Errorf("IsTracker(%q) = %v, want %v", host, got, want)

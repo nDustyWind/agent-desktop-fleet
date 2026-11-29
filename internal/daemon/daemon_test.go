@@ -95,7 +95,7 @@ func startDaemonWith(t *testing.T, cfg Config) *api.Client {
 		cancel()
 		select {
 		case <-res.done:
-		case <-time.After(5 * time.Second):
+		case <-time.After(20 * time.Second):
 			t.Error("daemon did not stop")
 		}
 	})

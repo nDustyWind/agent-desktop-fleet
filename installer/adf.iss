@@ -56,8 +56,8 @@ SetupLogging=yes
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-Name: "skill"; Description: "Add the adf skill to my coding agents (Claude Code, GitHub Copilot, OpenCode)"; GroupDescription: "Get ready to use adf:"
-Name: "init"; Description: "Prepare the desktop template now (about a minute, one-time download)"; GroupDescription: "Get ready to use adf:"
+Name: "skill"; Description: "Add the adf skill to the coding agents I have (Claude Code, Copilot, Codex, Cursor and others adf finds)"; GroupDescription: "Get ready to use adf:"
+Name: "init"; Description: "Prepare the desktop template now (a few minutes, one-time download)"; GroupDescription: "Get ready to use adf:"
 
 [Files]
 Source: "{#StageDir}\adf.exe"; DestDir: "{app}"; Flags: ignoreversion

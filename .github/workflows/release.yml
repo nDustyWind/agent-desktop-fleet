@@ -3,9 +3,10 @@ name: Release
 # Push a tag vX.Y.Z on main to publish adf for Windows, Apple silicon Macs and Linux, with the
 # matching CHANGELOG.md section as the notes, then update the Homebrew formula on main. A tag
 # with a suffix (vX.Y.Z-rc.1) publishes a prerelease, which the installers and the formula skip.
-# The Windows installer (adf-setup-windows-x64.exe: adf, smolvm, PATH, uninstaller) is built on
-# a Windows runner once the release exists, tested by installing and uninstalling it, and then
-# added to the release with its checksum.
+# The release is created as a draft. The Windows installer (adf-setup-windows-x64.exe: adf,
+# smolvm, PATH, uninstaller) is built on a Windows runner, tested by installing and uninstalling
+# it, and added to the draft with its checksum; only then is the release published and the
+# formula updated.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -59,19 +60,7 @@ jobs:
           fi
           gh release create "${GITHUB_REF_NAME}" dist/*.tar.gz dist/*.zip dist/checksums.txt \
             --repo "${GITHUB_REPOSITORY}" --title "adf ${GITHUB_REF_NAME}" --notes-file notes.md \
-            --verify-tag ${flags}
-      - name: Update the Homebrew formula
-        if: steps.meta.outputs.prerelease == 'false'
-        run: |
-          git fetch origin main
-          git checkout main
-          scripts/render-formula.sh "${{ steps.meta.outputs.version }}"
-          # The repository's commits use a single author identity.
-          git config user.name "Claude"
-          git config user.email "noreply@anthropic.com"
-          git add Formula/adf.rb
-          git commit -m "chore: update the Homebrew formula for ${GITHUB_REF_NAME}"
-          git push origin main
+            --verify-tag --draft ${flags}
 
   windows-installer:
     needs: release
@@ -105,6 +94,38 @@ jobs:
           gh release download $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --dir dist --clobber
           $hash = (Get-FileHash -Algorithm SHA256 dist/adf-setup-windows-x64.exe).Hash.ToLower()
           $sums = Get-Content dist/checksums.txt | Where-Object { $_ -notmatch 'adf-setup-windows-x64.exe' }
-          ($sums + "$hash  adf-setup-windows-x64.exe") -join "`n" | Out-File -Encoding ascii -NoNewline dist/checksums.txt
-          Add-Content -Encoding ascii dist/checksums.txt ""
+          # LF endings on every line, so that sha256sum -c reads the file names exactly.
+          [System.IO.File]::WriteAllText("$PWD/dist/checksums.txt", (($sums + "$hash  adf-setup-windows-x64.exe") -join "`n") + "`n")
           gh release upload $env:GITHUB_REF_NAME dist/adf-setup-windows-x64.exe dist/checksums.txt --repo $env:GITHUB_REPOSITORY --clobber
+
+  # The release stays a draft until the installer is attached and tested, so the latest-release
+  # download links never point at a release without it. A failure above leaves the draft for
+  # a human to look at.
+  publish:
+    needs: windows-installer
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "${GITHUB_REF_NAME}" in
+            *-*) flags="--latest=false" ;;
+            *) flags="--latest" ;;
+          esac
+          gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false ${flags}
+      - name: Update the Homebrew formula
+        run: |
+          case "${GITHUB_REF_NAME}" in *-*) echo "prerelease: formula left alone"; exit 0 ;; esac
+          git fetch origin main
+          git checkout main
+          scripts/render-formula.sh "${GITHUB_REF_NAME#v}"
+          # The repository's commits use a single author identity.
+          git config user.name "Claude"
+          git config user.email "noreply@anthropic.com"
+          git add Formula/adf.rb
+          git commit -m "chore: update the Homebrew formula for ${GITHUB_REF_NAME}"
+          git push origin main

@@ -36,6 +36,22 @@ skip.
 
 ### Fixed
 
+- `browser_eval` (and `adf browser eval`) failed on a script that used `await` at its top level, which
+  agents write all the time. It now runs such an expression inside an async function.
+- `press_key`, `key_down` and `key_up` lost xdotool's own message when it failed for a reason
+  other than an unknown key name (such as no display), leaving "no output on stderr".
+- A browser context whose close failed or timed out was still treated as gone, so its tabs
+  were hidden from `browser tabs` and could not be closed. It is only forgotten once Chromium confirms.
+- `fleet_status` reported a healthy browser as unresponsive when the caller's own deadline
+  expired first. It now says nothing about the browser in that case.
+- The release workflow now creates the release as a draft and publishes it, and updates the
+  Homebrew formula, only after the Windows installer is built, tested and attached, so
+  "latest release" links never lack the installer. Its checksums file has LF endings on every line.
+- The installer's skill and template task texts matched what they do (any agent adf finds, a
+  few minutes), and the README says the installer is unsigned and needs the Windows
+  Hypervisor Platform.
+- `--block-trackers` no longer blocks Google's consent messaging, Adobe's ID and Target hosts,
+  or a RUM service, which sites use to work and show their consent dialogs.
 - A long-running `adf mcp` server (or any client from `daemon.Connect`) stayed broken after the
   daemon stopped or crashed, failing with "actively refused" until some command line started
   a daemon again. Such a client now starts a new daemon on its next call, as the command line does.

@@ -54,7 +54,7 @@ For anything in a web page, the `browser_*` tools are faster and more exact than
 ### Heavy pages
 
 A desktop has little memory, which a page with dozens of ad and tracking scripts (news sites, video pages) can use up, and Chromium then stops answering. adf already runs Chromium lean (no site isolation, capped renderers). To keep a desktop alive:
-- for ad-heavy pages call `egress_set` with `block_trackers: true` before opening them: the same page then uses about a third less memory and loads faster, with the same content (consent tools and CDNs are left alone)
+- for ad-heavy pages call `egress_set` with `block_trackers: true` before opening them: the same page then uses about a fifth less memory and loads faster, with the same content (consent tools and CDNs are left alone)
 - load one heavy page at a time per desktop, and close its tab or context before the next; use more desktops (one agent each) rather than more tabs
 - these pages never go idle: open them with `wait: "domcontentloaded"` or `"none"` instead of `load` or `networkidle`, then wait for what you need with `browser_eval`
 - if `browser_open` reports the page did not load in time, the tab still exists and its ID comes back with the error (or is in `browser_tabs`): use it or close it, and don't open it again

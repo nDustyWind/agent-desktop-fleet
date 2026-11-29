@@ -215,7 +215,7 @@ func TestActionsRunXdotoolAndReturnScreenshots(t *testing.T) {
 		{"scroll", map[string]any{"desktop": "a", "x": 100, "y": 200, "direction": "up", "amount": 2},
 			"exec adf-a env DISPLAY=:1 xdotool mousemove 100 200 click --repeat 2 4"},
 		{"type_text", map[string]any{"desktop": "a", "text": "hello"}, "exec adf-a env DISPLAY=:1 xdotool type --delay 12 -- hello"},
-		{"press_key", map[string]any{"desktop": "a", "keys": "ctrl+l"}, "exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 key -- ctrl+l"},
+		{"press_key", map[string]any{"desktop": "a", "keys": "ctrl+l"}, "exec adf-a sh -c d=$1; shift; o=$(DISPLAY=$d xdotool \"$@\" 2>&1) || { printf '%s\\n' \"$o\" >&2; exit 1; }; printf '%s\\n' \"$o\" sh :1 key -- ctrl+l"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.tool, func(t *testing.T) {

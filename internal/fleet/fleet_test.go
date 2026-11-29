@@ -224,7 +224,7 @@ func TestComputerRunsInsideTheDesktop(t *testing.T) {
 	if err := testManager(rt).Computer("a").Key(ctx, "Return"); err != nil {
 		t.Fatal(err)
 	}
-	if got := rt.Calls(); got[0] != "exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 key -- Return" {
+	if got := rt.Calls(); got[0] != "exec adf-a sh -c d=$1; shift; o=$(DISPLAY=$d xdotool \"$@\" 2>&1) || { printf '%s\\n' \"$o\" >&2; exit 1; }; printf '%s\\n' \"$o\" sh :1 key -- Return" {
 		t.Fatalf("call = %q", got[0])
 	}
 }
@@ -377,8 +377,8 @@ func TestActionOnStoppedDesktopStartsItAndRetries(t *testing.T) {
 		t.Fatalf("action on a stopped desktop should start it and succeed: %v", err)
 	}
 	got := rt.Calls()
-	if got[0] != "exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 key -- Return" || got[1] != "start adf-a branchable=false" ||
-		got[len(got)-1] != "exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 key -- Return" {
+	if got[0] != "exec adf-a sh -c d=$1; shift; o=$(DISPLAY=$d xdotool \"$@\" 2>&1) || { printf '%s\\n' \"$o\" >&2; exit 1; }; printf '%s\\n' \"$o\" sh :1 key -- Return" || got[1] != "start adf-a branchable=false" ||
+		got[len(got)-1] != "exec adf-a sh -c d=$1; shift; o=$(DISPLAY=$d xdotool \"$@\" 2>&1) || { printf '%s\\n' \"$o\" >&2; exit 1; }; printf '%s\\n' \"$o\" sh :1 key -- Return" {
 		t.Fatalf("calls = %q", got)
 	}
 }
@@ -490,7 +490,7 @@ func TestPausedDesktopWakesOnAction(t *testing.T) {
 		t.Fatalf("action on a paused desktop: %v", err)
 	}
 	got := rt.Calls()
-	if got[0] != "pause adf-a" || got[2] != "resume adf-a" || got[len(got)-1] != "exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 key -- Return" {
+	if got[0] != "pause adf-a" || got[2] != "resume adf-a" || got[len(got)-1] != "exec adf-a sh -c d=$1; shift; o=$(DISPLAY=$d xdotool \"$@\" 2>&1) || { printf '%s\\n' \"$o\" >&2; exit 1; }; printf '%s\\n' \"$o\" sh :1 key -- Return" {
 		t.Fatalf("calls = %q", got)
 	}
 	for _, c := range got {

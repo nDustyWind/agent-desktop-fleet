@@ -59,9 +59,12 @@ run against a real VM, because a full desktop needs a PC with 16 GB of memory.
 [`adf-setup-windows-x64.exe`](https://github.com/nDustyWind/agent-desktop-fleet/releases/latest/download/adf-setup-windows-x64.exe).
 It needs no administrator rights and installs everything for your user: adf, the smolvm it is
 tested with, both on your PATH, a Start menu entry for the console, and an uninstaller in
-Windows' Apps list. Tick the two boxes it offers to add the adf skill to your coding agents and
-get the desktop template ready, and you can start straight away. Installing again over an older
-version updates it. To script it:
+Windows' Apps list. It also offers (ticked by default) to add the adf skill to the coding agents
+it finds and to get the desktop template ready. Desktops need the Windows Hypervisor Platform
+(see [Requirements](#requirements)); if it is off the template step cannot finish, and
+`adf doctor` says so. The installer is not code-signed yet, so Windows SmartScreen may show
+"Windows protected your PC": choose *More info*, then *Run anyway*. Installing again over an
+older version updates it. To script it:
 
 ```powershell
 .\adf-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES                              # programs, skill and template

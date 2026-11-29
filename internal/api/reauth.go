@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -53,9 +54,13 @@ func aim(req *http.Request, base *url.URL, token string) (*http.Request, error) 
 	return r, nil
 }
 
+// restartedDaemon reports whether a failed request looks like one to a daemon that has gone.
+// A reset connection can come after the old daemon began the request, and a Go client cannot
+// tell that from a stale keep-alive connection; it is still retried, but only when the daemon
+// really was replaced (see RoundTrip), which is the case this transport exists for.
 func restartedDaemon(resp *http.Response, err error) bool {
 	if err != nil {
-		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) ||
+		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
 			strings.Contains(err.Error(), "actively refused") // Windows' wording
 	}
 	return resp.StatusCode == http.StatusUnauthorized

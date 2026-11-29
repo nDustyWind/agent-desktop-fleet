@@ -10,7 +10,6 @@ googlesyndication.com
 googleadservices.com
 adservice.google.com
 adtrafficquality.google
-fundingchoicesmessages.google.com
 google-analytics.com
 analytics.google.com
 
@@ -65,7 +64,6 @@ moatads.com
 agkn.com
 bluekai.com
 crwdcntrl.net
-demdex.net
 everesttech.net
 exelator.com
 eyeota.net
@@ -86,8 +84,6 @@ flashtalking.com
 ml314.com
 
 # Audience measurement, session recording and analytics beacons
-2o7.net
-omtrdc.net
 chartbeat.com
 chartbeat.net
 parsely.com
@@ -98,7 +94,6 @@ quantcount.com
 hotjar.com
 crazyegg.com
 clarity.ms
-browser-intake-datadoghq.com
 
 # Social and platform ad pixels
 ads-twitter.com

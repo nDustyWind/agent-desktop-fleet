@@ -305,7 +305,8 @@ func (c *Computer) Key(ctx context.Context, combo string) error {
 
 // keyScript runs xdotool with its stderr in the output: xdotool exits 0 for a key name it
 // does not know and only warns on stderr, which the caller would never see.
-const keyScript = `d=$1; shift; DISPLAY=$d xdotool "$@" 2>&1`
+// When xdotool fails, its output goes to stderr too, so the error says why.
+const keyScript = `d=$1; shift; o=$(DISPLAY=$d xdotool "$@" 2>&1) || { printf '%s\n' "$o" >&2; exit 1; }; printf '%s\n' "$o"`
 
 // xdotoolKeys runs a key command and fails when xdotool did not know a key name.
 func (c *Computer) xdotoolKeys(ctx context.Context, args ...string) error {

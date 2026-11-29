@@ -16,6 +16,12 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+# The installer's AppId is fixed, so installing it here would replace a real install's entry in
+# the Apps list and its uninstaller. Refuse rather than damage it.
+$existing = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\{6D1B2C84-3F0A-4E6B-9C57-A1D8E4F7B203}_is1'
+if ((Test-Path $existing) -and -not $env:ADF_INSTALL_TEST_ALLOW_EXISTING) {
+    throw 'adf is installed here by the installer already; this test would replace it. Uninstall it first, or set ADF_INSTALL_TEST_ALLOW_EXISTING=1 to go ahead anyway.'
+}
 $Installer = Resolve-Path $Installer
 $dir = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-" + [Guid]::NewGuid())
 $log = Join-Path ([IO.Path]::GetTempPath()) 'adf-install-test.log'
