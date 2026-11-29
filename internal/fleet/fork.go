@@ -153,7 +153,7 @@ func (m *Manager) forkSource(ctx context.Context, name string) (*smolvm.Machine,
 	}
 	switch {
 	case mc.Labels[LabelAllowList] == "1":
-		return nil, fmt.Errorf("%w: %q has strict egress, and smolvm cannot branch a machine with an allow list; fork desktops before turning strict mode on", ErrNotForkable, name)
+		return nil, fmt.Errorf("%w: %q has been in strict egress mode, and smolvm cannot branch a machine that has had an allow list, even after strict mode is turned off; fork desktops before turning strict mode on, or create a new desktop", ErrNotForkable, name)
 	case !mc.Branchable && mc.Labels[LabelForkable] != "1":
 		return nil, fmt.Errorf("%w: %q was created before adf could fork desktops (or with ADF_FORKABLE=0); create a new desktop to fork", ErrNotForkable, name)
 	case !mc.Branchable:
