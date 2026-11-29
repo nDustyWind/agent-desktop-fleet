@@ -359,6 +359,7 @@ How it works:
 adf daemon status   # address, token location, console link, smolvm API or CLI, guest agents
 adf daemon stop     # desktops keep running; the next adf command starts the daemon again
 adf daemon run      # run it in the foreground instead, with logs on the terminal
+adf console --new-token  # replace the console token (restarts the daemon; old console links stop working)
 ```
 
 One daemon per user owns every desktop. Capacity checks, the machine list and the connection to
@@ -393,7 +394,10 @@ Opens a local page with every desktop live, its CPU and memory, and the latest a
 
 Agent actions from every `adf mcp` process (for example, each Claude Code session) show up as
 they happen. The daemon serves the page on 127.0.0.1 only. The link `adf console` prints carries a
-token that opens the console but not the rest of the API.
+token that opens the console but not the rest of the API. The token is kept in `console.token` in
+adf's folder (limited to your user, also on Windows), survives daemon restarts and is replaced
+automatically after 30 days. If a link leaked, `adf console --new-token` replaces it now: the
+daemon restarts, desktops keep running, and the old link is refused.
 
 To work on the console itself, `adf console --demo` serves it on pretend desktops, with no VMs
 and no daemon: their screens are drawn by adf, show the clicks and typing they get, and

@@ -98,7 +98,7 @@ func (s *Server) Handler() http.Handler {
 	s.browserRoutes(mux)
 	s.egressRoutes(mux)
 	s.recordingRoutes(mux)
-	authed := httpauth.RequireToken(s.opts.Token, withSource(mux))
+	authed := httpauth.RequireToken(s.opts.Token, idempotent(withSource(mux)))
 	outer := http.NewServeMux()
 	outer.Handle("/", authed)
 	// The DevTools proxy checks the token itself: it also takes it from the URL.

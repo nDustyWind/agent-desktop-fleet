@@ -2,6 +2,8 @@ package api
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"io"
 	"net/http"
@@ -57,7 +59,11 @@ func aim(req *http.Request, base *url.URL, token string) (*http.Request, error) 
 // restartedDaemon reports whether a failed request looks like one to a daemon that has gone.
 // A reset connection can come after the old daemon began the request, and a Go client cannot
 // tell that from a stale keep-alive connection; it is still retried, but only when the daemon
-// really was replaced (see RoundTrip), which is the case this transport exists for.
+// really was replaced (see RoundTrip), which is the case this transport exists for. A POST
+// carries an Idempotency-Key that the daemon honours (see idempotent), so when the same
+// daemon answers the retry it returns the first result instead of running the request twice.
+// A daemon that was replaced has forgotten the key, so a command it had already started
+// before dying can still run again on the new one; no client can know that.
 func restartedDaemon(resp *http.Response, err error) bool {
 	if err != nil {
 		return errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) ||
@@ -67,6 +73,15 @@ func restartedDaemon(resp *http.Response, err error) bool {
 }
 
 func (t *reauthTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.Method == http.MethodPost && req.Header.Get(IdempotencyHeader) == "" {
+		// Both attempts carry the same key, so a daemon that already ran the first one
+		// answers the second with the first result instead of running it again.
+		var kb [16]byte
+		if _, err := rand.Read(kb[:]); err == nil {
+			req = req.Clone(req.Context())
+			req.Header.Set(IdempotencyHeader, hex.EncodeToString(kb[:]))
+		}
+	}
 	base, token := t.current()
 	first, err := aim(req, base, token)
 	if err != nil {

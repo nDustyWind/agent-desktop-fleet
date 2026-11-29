@@ -18,3 +18,12 @@ func Detach(cmd *exec.Cmd, _ bool) {
 	}
 	cmd.SysProcAttr.Setsid = true
 }
+
+// Alive reports whether a process with this pid exists.
+func Alive(pid int) bool {
+	if pid <= 0 {
+		return false
+	}
+	err := syscall.Kill(pid, 0)
+	return err == nil || err == syscall.EPERM
+}
