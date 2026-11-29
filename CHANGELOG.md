@@ -23,6 +23,14 @@ skip.
 - `adf browser` reported "Chromium did not start" for a healthy Chromium 156, which no
   longer writes `DevToolsActivePort`; the start script now also waits for "DevTools
   listening" and keeps dbus noise out of its failure log.
+- After `adf fork` or `adf profile save` on Windows, every action on the source desktop
+  (screenshot, click, exec, stats) failed with "machine is not running", and the daemon looped
+  trying to wake the frozen base. Actions now reach the desktop's current machine.
+- `adf pause` failed on Windows because smolvm 1.35 cannot checkpoint image-backed machines,
+  and the idle pauser retried it on every sweep. adf now learns the limit and stops the desktop
+  instead, as it does on Linux.
+- The console's token changed on every daemon restart, so open tabs and saved links got 401 for
+  good. It is now kept across restarts, and the page says when its link was refused.
 - `adf browser run` extracted nothing (`data: null`) unless `--format`, `--selector` or
   `--field` was given; it now extracts text by default.
 
