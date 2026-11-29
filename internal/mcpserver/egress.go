@@ -14,14 +14,15 @@ import (
 )
 
 type egressSetIn struct {
-	Desktop      string              `json:"desktop" jsonschema:"name of the desktop"`
-	Proxies      []string            `json:"proxies,omitempty" jsonschema:"upstream proxies such as http://user:pass@host:port, https://host:443 or socks5://user:pass@host:1080; several rotate with failover; empty goes direct"`
-	Rotate       string              `json:"rotate,omitempty" jsonschema:"sticky (default: one proxy per desktop until it fails) or round-robin (the next proxy for every connection)"`
-	Allow        []string            `json:"allow,omitempty" jsonschema:"only these destinations: host names (subdomains included), IPs or CIDR ranges"`
-	Deny         []string            `json:"deny,omitempty" jsonschema:"destinations to refuse: host names (subdomains included), IPs or CIDR ranges"`
-	Strict       bool                `json:"strict,omitempty" jsonschema:"let nothing leave the desktop except through adf (apps that ignore the proxy lose the network); may restart the desktop once"`
-	BlockPrivate bool                `json:"block_private,omitempty" jsonschema:"refuse direct connections to private networks (10/8, 172.16/12, 192.168/16)"`
-	Routes       map[string][]string `json:"routes,omitempty" jsonschema:"named alternative proxy lists; an app selects one by giving its name as the proxy user name"`
+	Desktop       string              `json:"desktop" jsonschema:"name of the desktop"`
+	Proxies       []string            `json:"proxies,omitempty" jsonschema:"upstream proxies such as http://user:pass@host:port, https://host:443 or socks5://user:pass@host:1080; several rotate with failover; empty goes direct"`
+	Rotate        string              `json:"rotate,omitempty" jsonschema:"sticky (default: one proxy per desktop until it fails) or round-robin (the next proxy for every connection)"`
+	Allow         []string            `json:"allow,omitempty" jsonschema:"only these destinations: host names (subdomains included), IPs or CIDR ranges"`
+	Deny          []string            `json:"deny,omitempty" jsonschema:"destinations to refuse: host names (subdomains included), IPs or CIDR ranges"`
+	Strict        bool                `json:"strict,omitempty" jsonschema:"let nothing leave the desktop except through adf (apps that ignore the proxy lose the network); may restart the desktop once"`
+	BlockPrivate  bool                `json:"block_private,omitempty" jsonschema:"refuse direct connections to private networks (10/8, 172.16/12, 192.168/16)"`
+	Routes        map[string][]string `json:"routes,omitempty" jsonschema:"named alternative proxy lists; an app selects one by giving its name as the proxy user name"`
+	BlockTrackers bool                `json:"block_trackers,omitempty" jsonschema:"refuse known ad, tracking and audience-measurement hosts: ad-heavy news and video pages load faster and use far less of the desktop's memory, so they are much less likely to hang it (consent tools, CDNs and tag managers are left alone)"`
 }
 
 type egressDesktopIn struct {
@@ -40,7 +41,7 @@ func (t *tools) addEgress(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "egress_set",
 		Description: "Route a desktop's outbound connections through the host: upstream proxies (with rotation and failover), " +
-			"allow and deny lists, and strict mode. Replaces the desktop's previous egress rules. Proxy logins stay on the " +
+			"allow and deny lists, blocking of ad and tracking hosts (block_trackers: use it for ad-heavy news and video pages), and strict mode. Replaces the desktop's previous egress rules. Proxy logins stay on the " +
 			"host; the desktop's browser and commands use a local proxy that adf runs inside it.",
 		Annotations: &mcp.ToolAnnotations{OpenWorldHint: ptr(true)},
 	}, recorded(t, "egress_set", func(in egressSetIn) string { return in.Desktop }, func(in egressSetIn) string { return "" }, t.egressSet))
@@ -67,7 +68,7 @@ func (t *tools) egressSet(ctx context.Context, _ *mcp.CallToolRequest, in egress
 	}
 	st, err := t.opts.Egress.SetEgress(ctx, in.Desktop, egress.Rules{
 		Proxies: in.Proxies, Rotate: in.Rotate, Allow: in.Allow, Deny: in.Deny,
-		Strict: in.Strict, BlockPrivate: in.BlockPrivate, Routes: in.Routes,
+		Strict: in.Strict, BlockPrivate: in.BlockPrivate, BlockTrackers: in.BlockTrackers, Routes: in.Routes,
 	})
 	if err != nil {
 		return nil, nil, explain(in.Desktop, err)

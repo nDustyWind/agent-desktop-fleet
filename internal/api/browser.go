@@ -43,6 +43,13 @@ func (s *Server) browserRoutes(mux *http.ServeMux) {
 		return
 	}
 	b := s.opts.Browser
+	if h, ok := b.(interface {
+		Health(ctx context.Context, desktop string) string
+	}); ok {
+		mux.HandleFunc("GET /v1/desktops/{name}/browser/health", s.onDesktop(func(ctx context.Context, name string, _ *http.Request) (any, error) {
+			return map[string]string{"state": h.Health(ctx, name)}, nil
+		}))
+	}
 	mux.HandleFunc("GET /v1/desktops/{name}/browser/tabs", s.onDesktop(func(ctx context.Context, name string, _ *http.Request) (any, error) {
 		tabs, err := b.Tabs(ctx, name)
 		return map[string]any{"tabs": tabs}, err

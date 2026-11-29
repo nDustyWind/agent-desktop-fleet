@@ -20,13 +20,14 @@ import (
 // egressFlags are the flags that describe a desktop's egress rules, shared by
 // 'adf egress set' and 'adf create'.
 type egressFlags struct {
-	proxies      []string
-	proxiesFile  string
-	rotate       string
-	allow, deny  []string
-	routes       []string
-	strict       bool
-	blockPrivate bool
+	proxies       []string
+	proxiesFile   string
+	rotate        string
+	allow, deny   []string
+	routes        []string
+	strict        bool
+	blockPrivate  bool
+	blockTrackers bool
 }
 
 func (f *egressFlags) register(fs *pflag.FlagSet) {
@@ -38,11 +39,12 @@ func (f *egressFlags) register(fs *pflag.FlagSet) {
 	fs.StringArrayVar(&f.routes, "route", nil, "named route NAME=PROXY[,PROXY...]; an app picks it by using NAME as its proxy user name (repeatable)")
 	fs.BoolVar(&f.strict, "strict", false, "let nothing leave the desktop except through adf (may restart it once)")
 	fs.BoolVar(&f.blockPrivate, "block-private", false, "refuse direct connections to private networks")
+	fs.BoolVar(&f.blockTrackers, "block-trackers", false, "refuse known ad, tracking and audience-measurement hosts (pages load faster and use far less memory)")
 }
 
 // given reports whether any egress flag was set.
 func (f *egressFlags) given(fs *pflag.FlagSet) bool {
-	for _, n := range []string{"proxy", "proxies-file", "rotate", "allow", "deny", "route", "strict", "block-private"} {
+	for _, n := range []string{"proxy", "proxies-file", "rotate", "allow", "deny", "route", "strict", "block-private", "block-trackers"} {
 		if fs.Changed(n) {
 			return true
 		}
@@ -52,7 +54,7 @@ func (f *egressFlags) given(fs *pflag.FlagSet) bool {
 
 func (f *egressFlags) rules(stdin io.Reader) (egress.Rules, error) {
 	r := egress.Rules{Proxies: append([]string(nil), f.proxies...), Rotate: f.rotate, Allow: f.allow, Deny: f.deny,
-		Strict: f.strict, BlockPrivate: f.blockPrivate}
+		Strict: f.strict, BlockPrivate: f.blockPrivate, BlockTrackers: f.blockTrackers}
 	if f.proxiesFile != "" {
 		var in io.Reader = stdin
 		if f.proxiesFile != "-" {

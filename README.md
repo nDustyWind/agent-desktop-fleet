@@ -340,6 +340,11 @@ How it works:
   started without an allow list.
 - **Your own network:** direct connections never reach your computer's loopback or link-local
   addresses (such as cloud metadata). `--block-private` keeps them off private networks too.
+- **Ads and trackers:** `--block-trackers` (`block_trackers` in the MCP tool) refuses a built-in
+  list of ad, retargeting and audience-measurement hosts
+  ([`internal/egress/trackers.txt`](internal/egress/trackers.txt)). It leaves CDNs, consent tools,
+  captchas and tag managers alone. News and video pages then load a fraction of the scripts: one
+  ad-heavy front page went from 1.7 GB to 1.05 GB of a desktop's memory with the same content.
 - **Saved rules:** rules are kept in adf's data folder and come back when the daemon restarts.
   They are removed with their desktop.
 

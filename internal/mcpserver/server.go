@@ -49,7 +49,7 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 		Title:   "Agent desktop fleet",
 		Version: opts.Version,
 	}, &mcp.ServerOptions{
-		Instructions: instructions(opts.Browser != nil),
+		Instructions: instructions(opts.Browser != nil, opts.Egress != nil),
 	})
 	// Everything done through MCP is done by an agent, for recordings.
 	server.AddReceivingMiddleware(func(next mcp.MethodHandler) mcp.MethodHandler {
@@ -70,13 +70,15 @@ func New(f service.Fleet, opts Options) *mcp.Server {
 
 // instructions tells any MCP client how to use the fleet well: size the work to the
 // computer, run desktops in parallel, let a human take over, and clean up afterwards.
-func instructions(withBrowser bool) string {
+func instructions(withBrowser, withEgress bool) string {
 	s := fmt.Sprintf("Sandboxed Linux desktops (%dx%d, Firefox) for computer use. Each desktop is an isolated "+
 		"microVM and create_desktop takes about a second. Then use the action tools with the same desktop name; "+
 		"coordinates are pixels from the top-left corner and each action returns a screenshot.\n"+
 		"Before creating several desktops, call fleet_status and stay within the room it reports. "+
 		"Give each independent part of a task its own desktop, and if you can run subagents in parallel, "+
-		"run one per desktop, each told its desktop name and to use only that desktop.\n"+
+		"run one per desktop, each told its desktop name and to use only that desktop; never let one agent drive two.\n"+
+		"fleet_status also shows each running desktop's memory and whether its browser answers; if a desktop stops "+
+		"responding, check its attention list and replace the desktop instead of retrying.\n"+
 		"For logins, captchas, payments or anything irreversible, ask the user to take over in the adf console "+
 		"(the user runs adf console to open it; it is served at http://127.0.0.1:7400 by default) and wait for them with screenshot wait_seconds.\n"+
 		"When the task is done, delete the desktops you created unless the user wants to keep them. "+
@@ -87,7 +89,12 @@ func instructions(withBrowser bool) string {
 			"and returns a text snapshot whose links, buttons and fields have refs to pass to browser_act; browser_extract pulls " +
 			"text, markdown, links or fields; tabs run in parallel, each optionally in its own isolated context with its own proxy; " +
 			"browser_run loads many URLs at once across desktops. The Chromium windows show on the desktop, so the user can watch " +
-			"and take over in the console."
+			"and take over in the console. Ad-heavy pages (news, video) can use up a desktop's memory: " +
+			"open one heavy page at a time and load them with wait domcontentloaded or none"
+		if withEgress {
+			s += ", after calling egress_set with block_trackers"
+		}
+		s += "."
 	}
 	return s
 }

@@ -408,3 +408,45 @@ func TestKeepSecrets(t *testing.T) {
 		t.Fatalf("a new password was replaced: %+v, %v", fresh, err)
 	}
 }
+
+func TestBlockTrackers(t *testing.T) {
+	g, _, _ := newGateway(t)
+	// Not blocked until the desktop asks for it.
+	g.Dialer.(*fakeNet).names["ads.doubleclick.net"] = []string{"203.0.113.5"}
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "ads.doubleclick.net:80"}))
+	if _, err := g.Set("d", Rules{BlockTrackers: true}); err != nil {
+		t.Fatal(err)
+	}
+	wantDenied(t, g, "d", proxy.Request{Target: "ads.doubleclick.net:80"}, "tracker block list")
+	wantDenied(t, g, "d", proxy.Request{Target: "doubleclick.net:80"}, "tracker block list")
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "site.test:80"}))
+	if s := (Rules{BlockTrackers: true}).Summary(); !strings.Contains(s, "trackers") {
+		t.Fatalf("summary = %q", s)
+	}
+}
+
+func TestIsTracker(t *testing.T) {
+	for host, want := range map[string]bool{
+		"doubleclick.net":              true,
+		"ad.doubleclick.net":           true,
+		"AD.DoubleClick.NET.":          true,
+		"ep1.adtrafficquality.google":  true,
+		"browser-intake-datadoghq.com": true,
+		"notdoubleclick.net":           false, // a lookalike is not a subdomain
+		"doubleclick.net.example.com":  false,
+		"example.com":                  false,
+		"cdnjs.cloudflare.com":         false,
+		"fonts.gstatic.com":            false,
+		"cdn.cookielaw.org":            false, // consent tools stay reachable
+		"www.googletagmanager.com":     false, // sites use it to run their own code
+		"google.com":                   false,
+		"":                             false,
+	} {
+		if got := IsTracker(host); got != want {
+			t.Errorf("IsTracker(%q) = %v, want %v", host, got, want)
+		}
+	}
+	if n := TrackerCount(); n < 80 {
+		t.Fatalf("the built-in list has %d hosts; was it embedded?", n)
+	}
+}

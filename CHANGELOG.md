@@ -12,8 +12,22 @@ skip.
 
 ## [Unreleased]
 
+### Changed
+
+- Chromium in a desktop now runs lean: site isolation is off and renderers are capped. One
+  ad-heavy front page went from 54 Chromium processes and 1.7 GB of a desktop's memory to 9
+  processes and 1.3 GB, with the same content, and the desktop no longer hangs on such pages.
+  Browser contexts still keep their own cookies and storage, and the VM is still the sandbox.
+- `fleet_status` now shows each running desktop's memory and CPU and whether its browser
+  answers (ok, off, unresponsive), with an `attention` list for desktops nearly out of memory or
+  with a hung browser, so an orchestrator can replace them. It never wakes paused desktops.
+
 ### Added
 
+- `--block-trackers` on `adf egress set` and `adf create` (and `block_trackers` in the
+  `egress_set` tool) refuses a built-in list of ad, retargeting and audience-measurement hosts.
+  The same ad-heavy page used 1.05 GB instead of 1.32 GB of a desktop's memory with the same
+  content, and loaded faster.
 - A real Windows installer, `adf-setup-windows-x64.exe`, built and tested by the release
   workflow. It installs adf and the smolvm it is tested with for the current user (no
   administrator rights), puts both on the PATH, adds a Start menu entry for the console and an

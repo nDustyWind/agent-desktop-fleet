@@ -1,0 +1,111 @@
+# Hosts that exist to serve ads, follow people across sites, or measure audiences. A name here
+# covers its subdomains. The list is deliberately conservative: it leaves out CDNs, fonts,
+# captchas, payment providers, consent tools (OneTrust, Sourcepoint, Ketch) and tag managers
+# that sites also use to run their own code, so blocking these should not break a page.
+# One host per line; # starts a comment.
+
+# Google advertising and measurement
+doubleclick.net
+googlesyndication.com
+googleadservices.com
+adservice.google.com
+adtrafficquality.google
+fundingchoicesmessages.google.com
+google-analytics.com
+analytics.google.com
+
+# Ad exchanges, SSPs and DSPs
+adnxs.com
+adsrvr.org
+adform.net
+amazon-adsystem.com
+bidswitch.net
+casalemedia.com
+contextweb.com
+criteo.com
+criteo.net
+gumgum.com
+indexww.com
+lijit.com
+media.net
+openx.net
+pubmatic.com
+rubiconproject.com
+sharethrough.com
+smartadserver.com
+sovrn.com
+spotxchange.com
+springserve.com
+teads.tv
+triplelift.com
+yieldmo.com
+33across.com
+ay.delivery
+ad-delivery.net
+adsymptotic.com
+pub.network
+primis.tech
+btloader.com
+bounceexchange.com
+dianomi.com
+
+# Content recommendation and native ads
+outbrain.com
+taboola.com
+
+# Ad verification and viewability
+adsafeprotected.com
+doubleverify.com
+dv.tech
+integralads.com
+iasds01.com
+moatads.com
+
+# Identity graphs, data brokers and retargeting
+agkn.com
+bluekai.com
+crwdcntrl.net
+demdex.net
+everesttech.net
+exelator.com
+eyeota.net
+hadronid.net
+id5-sync.com
+krxd.net
+liadm.com
+mathtag.com
+mookie1.com
+permutive.app
+permutive.com
+pippio.com
+rfihub.com
+rlcdn.com
+tapad.com
+serving-sys.com
+flashtalking.com
+ml314.com
+
+# Audience measurement, session recording and analytics beacons
+2o7.net
+omtrdc.net
+chartbeat.com
+chartbeat.net
+parsely.com
+scorecardresearch.com
+imrworldwide.com
+quantserve.com
+quantcount.com
+hotjar.com
+crazyegg.com
+clarity.ms
+browser-intake-datadoghq.com
+
+# Social and platform ad pixels
+ads-twitter.com
+ads.linkedin.com
+px.ads.linkedin.com
+snap.licdn.com
+bat.bing.com
+analytics.tiktok.com
+ads.tiktok.com
+ct.pinterest.com

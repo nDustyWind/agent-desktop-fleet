@@ -62,3 +62,29 @@ func TestCallWithoutDeadlineGivesUpOnAHungBrowser(t *testing.T) {
 		t.Fatalf("Call took %s", d)
 	}
 }
+
+func TestDialGivesUpOnABrowserThatNeverAnswers(t *testing.T) {
+	old := dialTimeout
+	dialTimeout = 300 * time.Millisecond
+	defer func() { dialTimeout = old }()
+
+	release := make(chan struct{})
+	defer close(release)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		select {
+		case <-release:
+		case <-r.Context().Done():
+		}
+	}))
+	defer srv.Close()
+	start := time.Now()
+	_, err := Dial(context.Background(), func(ctx context.Context, a string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "tcp", a)
+	}, srv.Listener.Addr().String())
+	if err == nil {
+		t.Fatal("Dial succeeded against a browser that never answers")
+	}
+	if d := time.Since(start); d > 5*time.Second {
+		t.Fatalf("Dial took %s, want it to give up after the timeout", d)
+	}
+}

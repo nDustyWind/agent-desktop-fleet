@@ -120,8 +120,17 @@ func FetchVersion(ctx context.Context, dial DialFunc, addr string) (Version, err
 	return v, nil
 }
 
+// dialTimeout bounds Dial when its context has no deadline: a Chromium that is hung accepts
+// the connection and never answers.
+var dialTimeout = 30 * time.Second
+
 // Dial connects to the browser whose DevTools HTTP endpoint is at addr.
 func Dial(ctx context.Context, dial DialFunc, addr string) (*Conn, error) {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, dialTimeout)
+		defer cancel()
+	}
 	v, err := FetchVersion(ctx, dial, addr)
 	if err != nil {
 		return nil, err

@@ -44,6 +44,18 @@ func (c *Client) Open(ctx context.Context, desktop string, req browser.OpenReque
 	return t, err
 }
 
+// Health reports whether the browser in a desktop answers: "ok", "off" or "unresponsive". An
+// unreachable daemon or an unknown desktop is "off", since nothing is known to be wrong.
+func (c *Client) Health(ctx context.Context, desktop string) string {
+	var out struct {
+		State string `json:"state"`
+	}
+	if err := c.do(ctx, http.MethodGet, desktopPath(desktop, "/browser/health"), nil, nil, &out); err != nil || out.State == "" {
+		return browser.HealthOff
+	}
+	return out.State
+}
+
 // CloseTab implements service.Browser.
 func (c *Client) CloseTab(ctx context.Context, desktop, tab string) error {
 	return c.do(ctx, http.MethodDelete, tabPath(desktop, tab, ""), nil, nil, nil)

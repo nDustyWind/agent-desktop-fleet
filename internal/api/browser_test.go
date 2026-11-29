@@ -268,3 +268,14 @@ func TestOpenThatTimesOutStillReturnsTheTab(t *testing.T) {
 		t.Fatalf("closing the tab that timed out: %v", err)
 	}
 }
+
+func TestBrowserHealthOverTheAPI(t *testing.T) {
+	_, c := browserDaemon(t)
+	if got := c.Health(context.Background(), "d"); got != browser.HealthOK {
+		t.Fatalf("Health of a running browser = %q, want %q", got, browser.HealthOK)
+	}
+	// A desktop the daemon does not know is reported as off, not as an error.
+	if got := c.Health(context.Background(), "nope"); got == browser.HealthUnresponsive {
+		t.Fatalf("Health of an unknown desktop = %q", got)
+	}
+}

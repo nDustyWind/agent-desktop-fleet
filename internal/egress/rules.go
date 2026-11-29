@@ -38,6 +38,10 @@ type Rules struct {
 	// 192.168/16, 100.64/10, fc00::/7). Loopback and link-local addresses, which are the
 	// host's own and its cloud metadata, are always refused direct.
 	BlockPrivate bool `json:"block_private,omitempty"`
+	// BlockTrackers refuses the hosts on adf's built-in list of ad, tracking and audience
+	// measurement hosts (trackers.txt). Heavy news and video pages load a fraction of the
+	// scripts, so they are faster and far less likely to exhaust a desktop's memory.
+	BlockTrackers bool `json:"block_trackers,omitempty"`
 	// Strict lets nothing leave the desktop except through adf: the runtime limits the
 	// desktop's own network to its loopback, where the local proxy listens.
 	Strict bool `json:"strict,omitempty"`
@@ -144,6 +148,9 @@ func (r Rules) Summary() string {
 	}
 	if len(r.Deny) > 0 {
 		parts = append(parts, fmt.Sprintf("deny %d", len(r.Deny)))
+	}
+	if r.BlockTrackers {
+		parts = append(parts, "blocks ads and trackers")
 	}
 	if r.Strict {
 		parts = append(parts, "strict")

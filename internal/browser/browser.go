@@ -169,6 +169,36 @@ func (m *Manager) session(ctx context.Context, desktop string) (*session, error)
 	}
 }
 
+// healthTimeout is how long Health waits for DevTools to answer.
+var healthTimeout = 3 * time.Second
+
+// Browser health, as Health reports it.
+const (
+	HealthOK           = "ok"           // DevTools answered
+	HealthOff          = "off"          // Chromium is not running; the next browser call starts it
+	HealthUnresponsive = "unresponsive" // Chromium accepts connections and does not answer
+)
+
+// Health checks whether the Chromium in desktop answers, without starting it. A Chromium
+// that has run out of memory keeps its port open and stops answering, which is what
+// HealthUnresponsive means: delete the desktop and start a fresh one.
+func (m *Manager) Health(ctx context.Context, desktop string) string {
+	if m.opts.Dial == nil {
+		return HealthOff
+	}
+	ctx, cancel := context.WithTimeout(ctx, healthTimeout)
+	defer cancel()
+	_, err := cdp.FetchVersion(ctx, m.dialer(desktop), m.addr())
+	switch {
+	case err == nil:
+		return HealthOK
+	case ctx.Err() != nil:
+		return HealthUnresponsive
+	default:
+		return HealthOff
+	}
+}
+
 func (m *Manager) dialer(desktop string) cdp.DialFunc {
 	return func(ctx context.Context, addr string) (net.Conn, error) { return m.opts.Dial(ctx, desktop, addr) }
 }

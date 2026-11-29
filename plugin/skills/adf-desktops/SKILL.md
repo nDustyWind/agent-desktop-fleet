@@ -53,11 +53,13 @@ For anything in a web page, the `browser_*` tools are faster and more exact than
 
 ### Heavy pages
 
-A desktop has 512 MB, which a page with dozens of ad and tracking scripts (news sites, video pages) can use up, and Chromium then stops answering. To keep a desktop alive:
+A desktop has little memory, which a page with dozens of ad and tracking scripts (news sites, video pages) can use up, and Chromium then stops answering. adf already runs Chromium lean (no site isolation, capped renderers). To keep a desktop alive:
+- for ad-heavy pages call `egress_set` with `block_trackers: true` before opening them: the same page then uses about a third less memory and loads faster, with the same content (consent tools and CDNs are left alone)
 - load one heavy page at a time per desktop, and close its tab or context before the next; use more desktops (one agent each) rather than more tabs
 - these pages never go idle: open them with `wait: "domcontentloaded"` or `"none"` instead of `load` or `networkidle`, then wait for what you need with `browser_eval`
 - if `browser_open` reports the page did not load in time, the tab still exists and its ID comes back with the error (or is in `browser_tabs`): use it or close it, and don't open it again
-- if a browser call says the browser did not answer, Chromium is stuck: delete that desktop and start a fresh one, rather than retrying
+- `fleet_status` shows each running desktop's memory and whether its browser answers, and an `attention` list for desktops nearly out of memory or hung: check it when a desktop stops responding
+- if a browser call says the browser did not answer, or `fleet_status` says the browser is unresponsive, Chromium is stuck: delete that desktop and start a fresh one, rather than retrying
 - `egress_flows` keeps only the last 200 connections of a desktop and does not say which context made them, so read it right after the page you care about loads
 - positions from the page (`getBoundingClientRect`) are not screen positions: the browser's own toolbar adds about 87 pixels at the top, so use a screenshot to find where to `click`
 

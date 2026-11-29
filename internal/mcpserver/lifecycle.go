@@ -3,6 +3,8 @@ package mcpserver
 import (
 	"context"
 	"fmt"
+	"sort"
+	"sync"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -48,7 +50,9 @@ func (t *tools) addLifecycle(s *mcp.Server) {
 	mcp.AddTool(s, &mcp.Tool{
 		Name: "fleet_status",
 		Description: "Show this computer's room for desktops: memory and CPU, desktops running, paused and stopped, " +
-			"the limits, and how many more desktops fit now. Check it before creating several desktops.",
+			"the limits, and how many more desktops fit now, plus each running desktop's memory use and whether its browser " +
+			"answers, with an 'attention' list for desktops that are nearly out of memory or whose browser is hung. " +
+			"Check it before creating several desktops, and again when a desktop stops responding.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: ptr(false)},
 	}, t.fleetStatus)
 
@@ -116,9 +120,84 @@ func (t *tools) pauseDesktop(ctx context.Context, _ *mcp.CallToolRequest, in nam
 	return &mcp.CallToolResult{Content: []mcp.Content{&mcp.TextContent{Text: msg}}}, nil, nil
 }
 
-func (t *tools) fleetStatus(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, fleet.Capacity, error) {
+// desktopHealth is how a running desktop is doing: its memory and CPU, and whether its browser
+// answers (ok, off when Chromium is not running, unresponsive when it accepts connections and
+// does not answer).
+type desktopHealth struct {
+	Name       string  `json:"name"`
+	MemPercent int     `json:"mem_percent,omitempty"`
+	CPUPercent float64 `json:"cpu_percent,omitempty"`
+	Browser    string  `json:"browser,omitempty"`
+}
+
+// fleetStatusOut is the capacity of this computer plus the health of each running desktop.
+type fleetStatusOut struct {
+	fleet.Capacity
+	Desktops []desktopHealth `json:"desktops,omitempty"`
+	// Attention lists desktops that need a decision, each with what to do.
+	Attention []string `json:"attention,omitempty"`
+}
+
+// memoryWarnPercent is the share of a desktop's memory in use from which fleet_status says it
+// is nearly full: Chromium starts to hang soon after.
+const memoryWarnPercent = 90
+
+type browserHealth interface {
+	Health(ctx context.Context, desktop string) string
+}
+
+func (t *tools) fleetStatus(ctx context.Context, _ *mcp.CallToolRequest, _ struct{}) (*mcp.CallToolResult, fleetStatusOut, error) {
 	c, err := t.fleet.Capacity(ctx)
-	return nil, c, err
+	if err != nil {
+		return nil, fleetStatusOut{Capacity: c}, err
+	}
+	out := fleetStatusOut{Capacity: c}
+	ds, err := t.fleet.List(ctx)
+	if err != nil {
+		return nil, out, nil // the capacity is still worth returning
+	}
+	var running []string
+	for _, d := range ds {
+		if d.State == "running" {
+			running = append(running, d.Name)
+		}
+	}
+	if len(running) == 0 {
+		return nil, out, nil
+	}
+	// Probe every running desktop at once, each with its own short deadline, and never wake
+	// a paused one: this call is for deciding what to do next, so it must stay quick.
+	health := make([]desktopHealth, len(running))
+	var wg sync.WaitGroup
+	for i, name := range running {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			pctx, cancel := context.WithTimeout(ctx, 4*time.Second)
+			defer cancel()
+			h := desktopHealth{Name: name}
+			if u, err := t.fleet.Usage(pctx, name); err == nil && u.MemTotalBytes > 0 {
+				h.MemPercent = int(100 * u.MemUsedBytes / u.MemTotalBytes)
+				h.CPUPercent = float64(int(u.CPUPercent*10)) / 10
+			}
+			if bh, ok := t.opts.Browser.(browserHealth); ok && t.opts.Browser != nil {
+				h.Browser = bh.Health(pctx, name)
+			}
+			health[i] = h
+		}()
+	}
+	wg.Wait()
+	sort.Slice(health, func(i, j int) bool { return health[i].Name < health[j].Name })
+	out.Desktops = health
+	for _, h := range health {
+		switch {
+		case h.Browser == "unresponsive":
+			out.Attention = append(out.Attention, fmt.Sprintf("%s: its browser does not answer (often out of memory); delete it and create a fresh desktop rather than retrying", h.Name))
+		case h.MemPercent >= memoryWarnPercent:
+			out.Attention = append(out.Attention, fmt.Sprintf("%s: memory is %d%% used; close its tabs or use a fresh desktop before opening another heavy page", h.Name, h.MemPercent))
+		}
+	}
+	return nil, out, nil
 }
 
 func (t *tools) startDesktop(ctx context.Context, req *mcp.CallToolRequest, in nameIn) (*mcp.CallToolResult, any, error) {

@@ -487,3 +487,48 @@ func TestCreateDesktopReportsProgress(t *testing.T) {
 		time.Sleep(10 * time.Millisecond)
 	}
 }
+
+// healthBrowser is a Browser whose only working method is Health, which fleet_status uses.
+type healthBrowser struct {
+	service.Browser
+	state map[string]string
+}
+
+func (h healthBrowser) Health(_ context.Context, desktop string) string { return h.state[desktop] }
+
+func TestFleetStatusShowsDesktopHealth(t *testing.T) {
+	rt := desktopRuntime()
+	rt.Machines["adf-b"] = &smolvm.Machine{Name: "adf-b", State: "running", Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop}}
+	prev := rt.ExecFunc
+	rt.ExecFunc = func(machine, id string, argv []string) ([]byte, error) {
+		if len(argv) > 1 && argv[1] == "/proc/meminfo" { // 95% of the memory is in use
+			return []byte("MemTotal: 2048000 kB\nMemAvailable: 100000 kB\n"), nil
+		}
+		return prev(machine, id, argv)
+	}
+	cs := connectWith(t, rt, Options{Version: "test",
+		Browser: healthBrowser{state: map[string]string{"a": "ok", "b": "unresponsive"}}})
+	res := call(t, cs, "fleet_status", map[string]any{})
+	got := text(res)
+	if res.IsError {
+		t.Fatal(got)
+	}
+	for _, want := range []string{
+		`"running":2`, `"name":"a"`, `"browser":"ok"`, `"name":"b"`, `"browser":"unresponsive"`, `"mem_percent":95`,
+		"b: its browser does not answer", "a: memory is 95% used",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("fleet_status does not mention %q:\n%s", want, got)
+		}
+	}
+}
+
+func TestFleetStatusLeavesPausedDesktopsAlone(t *testing.T) {
+	rt := desktopRuntime()
+	rt.Machines["adf-p"] = &smolvm.Machine{Name: "adf-p", State: "paused", Labels: map[string]string{fleet.LabelRole: fleet.RoleDesktop}}
+	cs := connectWith(t, rt, Options{Version: "test", Browser: healthBrowser{state: map[string]string{"a": "ok", "p": "unresponsive"}}})
+	got := text(call(t, cs, "fleet_status", map[string]any{}))
+	if strings.Contains(got, `"name":"p"`) || strings.Contains(got, "attention") {
+		t.Fatalf("a paused desktop was probed:\n%s", got)
+	}
+}

@@ -16,6 +16,12 @@ const exitNotInstalled = 3
 // Flags: the VM is the sandbox (and Chromium's own sandbox needs a non-root user), so
 // --no-sandbox; windows that are covered or in the background keep rendering and running
 // timers at full speed, so tabs that run in parallel are not throttled.
+//
+// Memory: a desktop has little of it, and Chromium's site isolation starts a process for every
+// site and frame, so one ad-heavy page took about 54 processes and most of the desktop's
+// memory, after which Chromium stopped answering. Site isolation is therefore off and the
+// renderers are capped (tabs share them beyond the cap). The VM is still the security
+// boundary, and browser contexts keep their own cookies and storage.
 const startScript = `set -eu
 PORT="${1:-9222}"
 MODE="${2:-start}"
@@ -51,7 +57,10 @@ nohup "$BIN" --remote-debugging-port="$PORT" --remote-debugging-address=127.0.0.
   --user-data-dir="$DIR" --no-first-run --no-default-browser-check --no-sandbox \
   --disable-dev-shm-usage --password-store=basic --use-mock-keychain \
   --disable-background-timer-throttling --disable-backgrounding-occluded-windows \
-  --disable-renderer-backgrounding --disable-features=Translate,MediaRouter,OptimizationHints \
+  --disable-renderer-backgrounding \
+  --disable-features=Translate,MediaRouter,OptimizationHints,IsolateOrigins,site-per-process \
+  --disable-site-isolation-trials --renderer-process-limit=4 \
+  --disable-extensions --disable-background-networking \
   --disable-component-update --disable-sync --metrics-recording-only --no-pings \
   --window-position=0,0 --window-size=1280,800 "$@" about:blank >/tmp/chromium.log 2>&1 &
 i=0

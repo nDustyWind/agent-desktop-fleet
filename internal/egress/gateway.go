@@ -287,6 +287,9 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	if deny.host(host) {
 		return nil, "", &proxy.DeniedError{Reason: host + " is on the deny list"}
 	}
+	if rules.BlockTrackers && IsTracker(host) {
+		return nil, "", &proxy.DeniedError{Reason: host + " is on the ad and tracker block list"}
+	}
 	// A name checked against allow: an IP range on the list can still admit it below, once
 	// it resolves (direct connections only).
 	nameAllowed := allow.empty() || allow.host(host)
