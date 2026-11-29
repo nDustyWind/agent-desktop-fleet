@@ -1,6 +1,6 @@
 ---
 name: adf-desktops
-description: Use when a task needs a real browser or computer rather than a plain fetch or API, such as sites that need clicking, forms, logins or JavaScript (flight and hotel search, web apps), comparing many websites, testing a web or Linux desktop app, or using a GUI app; and whenever the user mentions adf, desktops or computer use. Covers sizing the work to this computer's limits, running desktops in parallel (one subagent each where the agent supports it), handing control to a human, and cleaning up. Needs the adf MCP server.
+description: Use when a task needs a real browser or computer rather than a plain fetch or API, such as sites that need clicking, forms, logins or JavaScript (flight and hotel search, web apps), comparing many websites, testing a web or Linux desktop app, or using a GUI app; and whenever the user mentions adf, desktops or computer use. Covers sizing the work to this computer's limits, running every desktop with its own subagent in parallel, keeping heavy pages from hanging a desktop, handing control to a human, and cleaning up. Needs the adf MCP server.
 ---
 
 # Running adf desktops
@@ -28,16 +28,18 @@ Call `fleet_status` before creating several desktops. It reports how many more f
 
 ## 3. Run them in parallel
 
-If you can start subagents (for example Claude Code's Agent tool), start one per desktop, all at once, so they run at the same time. A fast model (such as Sonnet in Claude Code) is usually enough for driving a desktop. If you cannot, drive the desktops yourself in turns: one action on each before the next round, rather than finishing one desktop before starting the next.
+**Every desktop gets its own agent.** If you can start subagents (for example Claude Code's Agent tool), start one per desktop, all in one message so they run at the same time, and never let one agent drive two desktops. The agent owns its desktop from creation to report; you don't touch it while the agent works, and you keep your own context for combining the answers. A fast model (such as Sonnet in Claude Code) is usually enough for driving a desktop. Only if you cannot start subagents, drive the desktops yourself in turns: one action on each before the next round, rather than finishing one desktop before starting the next.
 
 Give each subagent a complete brief, since it sees nothing else:
-- its desktop name, and to create it with `create_desktop` if it does not exist
+- its desktop name, and to create it with `create_desktop` if it does not exist (agents can create their own desktops at the same time without trouble)
+- if the adf tools are deferred (Claude Code), to load them first in one call, for example `ToolSearch` with `select:mcp__adf__create_desktop,mcp__adf__browser_open,mcp__adf__browser_act,mcp__adf__browser_extract,mcp__adf__browser_eval,mcp__adf__browser_snapshot,mcp__adf__browser_close,mcp__adf__browser_tabs,mcp__adf__egress_flows,mcp__adf__screenshot,mcp__adf__click,mcp__adf__type_text,mcp__adf__press_key`, adding what its task needs
 - to use only that desktop, and never create, delete or touch other desktops
 - the goal and exactly which facts to bring back, in a few short lines
 - a firm budget of about 25 actions: when it runs out, stop and report what it has, marking anything unconfirmed
 - the currency, language or region the answer should use, if it matters
 - not to log in, buy, send, post or delete anything unless the user asked for it, and to stop and report if it hits a login, captcha or payment
 - to leave its desktop running when it finishes (you clean up)
+- to report every tool error, hang or surprising result verbatim under an "Anomalies" heading, and "none" if there was none, so you can tell a failed desktop from a quiet one
 
 ### Web pages: use the browser tools
 
@@ -48,6 +50,16 @@ For anything in a web page, the `browser_*` tools are faster and more exact than
 - `isolated` (on `browser_open`) or `browser_context` gives a tab its own cookies, and optionally its own `proxy`. Use the default profile (no context) when a page needs a login the user made in the console.
 - `browser_screenshot` captures only the page, when you need to see layout. Fall back to `screenshot` and `click` for anything outside the browser or when a page resists the tools (canvas apps, some captchas).
 - close tabs you are done with (`browser_close`).
+
+### Heavy pages
+
+A desktop has 512 MB, which a page with dozens of ad and tracking scripts (news sites, video pages) can use up, and Chromium then stops answering. To keep a desktop alive:
+- load one heavy page at a time per desktop, and close its tab or context before the next; use more desktops (one agent each) rather than more tabs
+- these pages never go idle: open them with `wait: "domcontentloaded"` or `"none"` instead of `load` or `networkidle`, then wait for what you need with `browser_eval`
+- if `browser_open` reports the page did not load in time, the tab still exists and its ID comes back with the error (or is in `browser_tabs`): use it or close it, and don't open it again
+- if a browser call says the browser did not answer, Chromium is stuck: delete that desktop and start a fresh one, rather than retrying
+- `egress_flows` keeps only the last 200 connections of a desktop and does not say which context made them, so read it right after the page you care about loads
+- positions from the page (`getBoundingClientRect`) are not screen positions: the browser's own toolbar adds about 87 pixels at the top, so use a screenshot to find where to `click`
 
 ### Proxies and network limits
 
