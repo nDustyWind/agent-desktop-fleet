@@ -224,9 +224,29 @@ func (c *Conn) Subscribe(fn func(Event)) (cancel func()) {
 	}
 }
 
+// defaultCallTimeout bounds a call whose context has no deadline. Chromium that is out of
+// memory or hung accepts calls and never answers, which would block the caller for good.
+var defaultCallTimeout = 2 * time.Minute
+
 // Call sends method to the browser (sessionID "") or to an attached session, and decodes
-// the result into result unless it is nil.
+// the result into result unless it is nil. A call whose context has no deadline gives up
+// after defaultCallTimeout.
 func (c *Conn) Call(ctx context.Context, sessionID, method string, params, result any) error {
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, defaultCallTimeout)
+		defer cancel()
+		err := c.call(ctx, sessionID, method, params, result)
+		if errors.Is(err, context.DeadlineExceeded) {
+			return fmt.Errorf("%s: the browser did not answer within %s (it may be hung or out of memory): %w",
+				method, defaultCallTimeout, err)
+		}
+		return err
+	}
+	return c.call(ctx, sessionID, method, params, result)
+}
+
+func (c *Conn) call(ctx context.Context, sessionID, method string, params, result any) error {
 	var p json.RawMessage
 	if params != nil {
 		b, err := json.Marshal(params)

@@ -14,6 +14,10 @@ skip.
 
 ### Fixed
 
+- Browser calls waited forever when Chromium in a desktop hung or ran out of memory (a heavy page
+  in a 512 MB desktop did this), so `browser tabs`, `browser_eval` and the like never returned.
+  A call without a deadline of its own now fails after two minutes, saying the browser did
+  not answer.
 - When `browser_open` (or `adf browser open`) timed out waiting for a page to load, the error came
   back without the tab ID through the daemon, although the tab (and an isolated context made
   for it) was open. The caller could neither use nor close it. The tab now comes back with
