@@ -397,7 +397,9 @@ func browserRunCommand(a *app, svc func() (service.Browser, error)) *cobra.Comma
 			}
 			req := browser.RunRequest{Desktops: desktops, URLs: urls, Concurrency: conc, Proxy: proxy, Proxies: proxies,
 				Shared: shared, Wait: wait, WaitFor: waitFor, Snapshot: snapshot, TimeoutMS: timeoutMS}
-			if ex.Format != "" || ex.Selector != "" || len(fields) > 0 {
+			// Extract text unless the caller asked only for snapshots: a run that extracts nothing
+			// (for example one given just --max-chars) would return empty results.
+			if ex.Format != "" || ex.Selector != "" || ex.MaxChars > 0 || len(fields) > 0 || !snapshot {
 				e, err := extractRequest(ex, fields)
 				if err != nil {
 					return err

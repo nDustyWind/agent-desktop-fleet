@@ -12,6 +12,20 @@ skip.
 
 ## [Unreleased]
 
+### Fixed
+
+- Creating a desktop failed on Windows with "Windows checkpoint cannot capture active
+  virtio-fs DAX mappings" once the template had run for a while. `adf` now restarts and
+  re-warms the template once and retries.
+- A running `adf mcp` (or any long-lived client) failed with "refused the token" after the
+  daemon restarted. Clients now follow the restarted daemon, and the error no longer gives
+  the wrong advice.
+- `adf browser` reported "Chromium did not start" for a healthy Chromium 156, which no
+  longer writes `DevToolsActivePort`; the start script now also waits for "DevTools
+  listening" and keeps dbus noise out of its failure log.
+- `adf browser run` extracted nothing (`data: null`) unless `--format`, `--selector` or
+  `--field` was given; it now extracts text by default.
+
 ## [0.2.0] - 2026-11-28
 
 The first release of this fork, which rebuilds
