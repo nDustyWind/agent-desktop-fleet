@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/agentproto"
@@ -133,9 +132,11 @@ type Manager struct {
 	// PauseUnsupported, when set, explains why desktops cannot be paused on this host. Sleep
 	// then stops desktops instead, and PauseIdle does nothing.
 	PauseUnsupported string
-	// pauseLearned holds the reason smolvm gave when it could not checkpoint a desktop, so
-	// that every later Sleep stops desktops instead of failing again. See PauseBlocked.
-	pauseLearned atomic.Value // string
+	// pauseBad holds the machines smolvm could not checkpoint, so that a later Sleep stops
+	// them instead of failing again. The limit belongs to the machine (its image layers),
+	// not to the host, so other desktops still pause. See PauseBlocked.
+	pauseMu  sync.Mutex
+	pauseBad map[string]bool
 	// ListTTL lets machine lists be reused for this long. Every change the Manager makes
 	// invalidates the cached list, so a long TTL is only safe when this Manager is the only
 	// thing changing machines (the adf daemon). 0 lists afresh each time; concurrent callers
@@ -168,6 +169,13 @@ type Manager struct {
 
 	mu     sync.Mutex // serializes template operations; tool calls may arrive concurrently
 	forkMu sync.Mutex // one fork or profile change at a time
+
+	// tplMu keeps a restart of the template from overlapping a branch of it: branches hold
+	// it shared, a restart holds it exclusively. tplGen counts completed restarts (written
+	// under the exclusive lock), so a caller whose branch failed before someone else's
+	// restart finished does not restart the template again.
+	tplMu  sync.RWMutex
+	tplGen uint64
 
 	// admitMu makes the capacity check and the reservation it grants one step, so desktops
 	// created or woken at the same time cannot all pass the check and overload the host.
@@ -365,6 +373,29 @@ func (m *Manager) restartTemplate(ctx context.Context) error {
 		return err
 	}
 	return m.WarmTemplate(ctx)
+}
+
+// branchShared branches bo while holding the template shared, so no restart runs meanwhile,
+// and returns the restart generation the branch ran under.
+func (m *Manager) branchShared(ctx context.Context, bo smolvm.BranchOpts) (uint64, error) {
+	m.tplMu.RLock()
+	defer m.tplMu.RUnlock()
+	return m.tplGen, m.RT.Branch(ctx, bo)
+}
+
+// restartTemplateAfter restarts the template unless another caller already did since gen,
+// the generation the caller's failed branch ran under.
+func (m *Manager) restartTemplateAfter(ctx context.Context, gen uint64) error {
+	m.tplMu.Lock()
+	defer m.tplMu.Unlock()
+	if m.tplGen != gen {
+		return nil
+	}
+	if err := m.restartTemplate(ctx); err != nil {
+		return err
+	}
+	m.tplGen++
+	return nil
 }
 
 // EnsureTemplate creates and provisions the template if needed and leaves it running as a branch source.
@@ -589,16 +620,16 @@ func (m *Manager) Create(ctx context.Context, name string, opts CreateOptions) (
 		From: from, Name: machine, Labels: merge(m.desktopLabels(name), portLabels),
 		FreezeSource: freeze, Ports: ports, Branchable: m.Forkable,
 	}
-	err = m.RT.Branch(ctx, bo)
+	gen, err := m.branchShared(ctx, bo)
 	if err != nil && profile == nil && isCheckpointStateError(err) {
 		// A template that has run for a while (the first boot, provisioning, a warm desktop)
 		// can hold mappings smolvm on Windows cannot checkpoint. A clean restart clears
 		// them, so restart the template once, warm it again and retry.
 		m.logf(ctx, "the template cannot be checkpointed (%v); restarting it and trying again", err)
-		if rerr := m.restartTemplate(ctx); rerr != nil {
+		if rerr := m.restartTemplateAfter(ctx, gen); rerr != nil {
 			return Desktop{}, fmt.Errorf("branch desktop %q: %w (restarting the template: %v)", name, err, rerr)
 		}
-		err = m.RT.Branch(ctx, bo)
+		_, err = m.branchShared(ctx, bo)
 	}
 	m.changed(machine) // also covers the template, which a freeze-source branch pauses
 	if err != nil {
@@ -722,35 +753,64 @@ func (m *Manager) Start(ctx context.Context, name string) error {
 // Sleep frees a running desktop's memory: it pauses the desktop where pausing works, and
 // stops it otherwise (files kept, open windows closed). It reports "paused" or "stopped".
 func (m *Manager) Sleep(ctx context.Context, name string) (string, error) {
-	if m.PauseBlocked() != "" {
+	if m.PauseUnsupported != "" {
 		return "stopped", m.Stop(ctx, name)
 	}
-	err := m.Pause(ctx, name)
-	if err != nil && m.learnPauseLimit(err) {
+	mc, err := m.mustFind(ctx, name)
+	if err != nil {
+		return "paused", err
+	}
+	if m.pauseBadFor(mc.Name) {
+		return "stopped", m.Stop(ctx, name)
+	}
+	err = m.Pause(ctx, name)
+	if err != nil && m.learnPauseLimit(mc.Name, err) {
 		return "stopped", m.Stop(ctx, name)
 	}
 	return "paused", err
 }
 
-// PauseBlocked explains why desktops cannot be paused on this host, or returns "". It is
-// PauseUnsupported when that is set, and otherwise the limit smolvm reported the first time
-// a pause failed for a reason that will not go away (see learnPauseLimit).
+// PauseBlocked explains why a desktop was or would be stopped instead of paused, or
+// returns "". It is PauseUnsupported when that is set (no desktop can pause), and otherwise
+// notes the desktops smolvm refused to checkpoint (see learnPauseLimit); the others still pause.
 func (m *Manager) PauseBlocked() string {
 	if m.PauseUnsupported != "" {
 		return m.PauseUnsupported
 	}
-	s, _ := m.pauseLearned.Load().(string)
-	return s
+	m.pauseMu.Lock()
+	defer m.pauseMu.Unlock()
+	if len(m.pauseBad) > 0 {
+		return "smolvm cannot checkpoint some desktops on this computer (they are stopped instead of paused)"
+	}
+	return ""
 }
 
-// learnPauseLimit records err as the reason pausing is unavailable when it is smolvm
-// refusing to checkpoint this kind of machine (smolvm 1.35 on Windows cannot checkpoint a
-// machine whose root is a host-backed image layer), and reports whether it was.
-func (m *Manager) learnPauseLimit(err error) bool {
+func (m *Manager) pauseBadFor(machine string) bool {
+	m.pauseMu.Lock()
+	defer m.pauseMu.Unlock()
+	return m.pauseBad[machine]
+}
+
+// forgetPauseLimit drops what was learned about machine, after a pause worked or it was deleted.
+func (m *Manager) forgetPauseLimit(machine string) {
+	m.pauseMu.Lock()
+	defer m.pauseMu.Unlock()
+	delete(m.pauseBad, machine)
+}
+
+// learnPauseLimit records that machine cannot be paused when err is smolvm refusing to
+// checkpoint it (smolvm 1.35 on Windows cannot checkpoint a machine whose root is a
+// host-backed image layer, which differs per desktop), and reports whether it was.
+func (m *Manager) learnPauseLimit(machine string, err error) bool {
 	if err == nil || !strings.Contains(err.Error(), "does not support host-backed image layers") {
 		return false
 	}
-	m.pauseLearned.Store("smolvm cannot checkpoint these desktops on this computer")
+	m.pauseMu.Lock()
+	defer m.pauseMu.Unlock()
+	if m.pauseBad == nil {
+		m.pauseBad = map[string]bool{}
+	}
+	m.pauseBad[machine] = true
 	return true
 }
 
@@ -767,6 +827,9 @@ func (m *Manager) Pause(ctx context.Context, name string) error {
 	m.changed(mc.Name)
 	err = m.RT.Pause(ctx, mc.Name)
 	m.changed(mc.Name)
+	if err == nil {
+		m.forgetPauseLimit(mc.Name)
+	}
 	return err
 }
 
@@ -789,6 +852,7 @@ func (m *Manager) Delete(ctx context.Context, name string) error {
 	if err != nil {
 		return err
 	}
+	m.forgetPauseLimit(mc.Name)
 	if m.Deleted != nil {
 		m.Deleted(name)
 	}
@@ -1110,7 +1174,7 @@ func (m *Manager) Capacity(ctx context.Context) (Capacity, error) {
 // PauseIdle pauses running desktops whose latest action is older than idle. lastActive maps
 // desktop names to their latest action; desktops without one count from their creation.
 func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time, idle time.Duration, now time.Time) ([]string, error) {
-	if m.PauseBlocked() != "" {
+	if m.PauseUnsupported != "" {
 		return nil, nil
 	}
 	ms, err := m.machines(ctx)
@@ -1119,7 +1183,7 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 	}
 	var paused []string
 	for _, mc := range ms {
-		if !isDesktop(mc) || mc.State != "running" {
+		if !isDesktop(mc) || mc.State != "running" || m.pauseBadFor(mc.Name) {
 			continue
 		}
 		name := desktopName(mc)
@@ -1138,13 +1202,14 @@ func (m *Manager) PauseIdle(ctx context.Context, lastActive map[string]time.Time
 		err := m.RT.Pause(ctx, mc.Name)
 		m.changed(mc.Name)
 		if err != nil {
-			if m.learnPauseLimit(err) {
-				m.logf(ctx, "pausing is not available here (%v); idle desktops will keep running", err)
-				return paused, nil
+			if m.learnPauseLimit(mc.Name, err) {
+				m.logf(ctx, "%q cannot be paused (%v); it keeps running and other idle desktops are still paused", name, err)
+				continue
 			}
 			m.logf(ctx, "could not pause %q: %v", name, err)
 			continue
 		}
+		m.forgetPauseLimit(mc.Name)
 		paused = append(paused, name)
 	}
 	return paused, nil

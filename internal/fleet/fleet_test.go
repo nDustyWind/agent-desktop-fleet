@@ -653,20 +653,77 @@ func TestSleepStopsWhenSmolvmCannotCheckpoint(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rt.PauseErr = errors.New(checkpointUnsupported)
+	rt.PauseErrFor = func(name string) error {
+		if name == "adf-a" {
+			return errors.New(checkpointUnsupported)
+		}
+		return nil
+	}
 	how, err := m.Sleep(ctx, "a")
 	if err != nil || how != "stopped" {
 		t.Fatalf("Sleep = %q, %v; want stopped, nil", how, err)
 	}
-	if m.PauseBlocked() == "" {
-		t.Fatal("the limit was not learned")
+	if !strings.Contains(m.PauseBlocked(), "some desktops") {
+		t.Fatalf("the limit was not learned, or is described as host-wide: %q", m.PauseBlocked())
 	}
 	pauses := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-")
-	if how, err := m.Sleep(ctx, "b"); err != nil || how != "stopped" {
+	if how, err := m.Sleep(ctx, "a"); err != nil || how != "stopped" {
 		t.Fatalf("second Sleep = %q, %v", how, err)
 	}
 	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != pauses {
 		t.Fatalf("pause was tried again after it was learned to fail (%d -> %d)", pauses, n)
+	}
+}
+
+// One desktop that smolvm cannot checkpoint must not stop every other desktop from pausing.
+func TestPauseLimitIsPerDesktop(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	for _, n := range []string{"a", "b", "c"} {
+		if _, err := m.CreateDesktop(ctx, n); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rt.PauseErrFor = func(name string) error {
+		if name == "adf-a" {
+			return errors.New(checkpointUnsupported)
+		}
+		return nil
+	}
+	if how, err := m.Sleep(ctx, "a"); err != nil || how != "stopped" {
+		t.Fatalf("Sleep a = %q, %v", how, err)
+	}
+	if how, err := m.Sleep(ctx, "b"); err != nil || how != "paused" {
+		t.Fatalf("Sleep b = %q, %v; want paused", how, err)
+	}
+	old := map[string]time.Time{"a": time.Unix(1, 0), "b": time.Unix(1, 0), "c": time.Unix(1, 0)}
+	paused, err := m.PauseIdle(ctx, old, time.Minute, time.Now().Add(time.Hour))
+	if err != nil || len(paused) != 1 || paused[0] != "c" {
+		t.Fatalf("PauseIdle = %v, %v; want [c]", paused, err)
+	}
+	// Deleting the desktop forgets the limit.
+	if err := m.Delete(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.PauseBlocked(); got != "" {
+		t.Fatalf("PauseBlocked after deleting the only limited desktop = %q", got)
+	}
+}
+
+func TestPauseUnsupportedStillStopsEverything(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := testManager(rt)
+	m.PauseUnsupported = "no checkpoints here"
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if how, err := m.Sleep(ctx, "a"); err != nil || how != "stopped" {
+		t.Fatalf("Sleep = %q, %v", how, err)
+	}
+	if m.PauseBlocked() != "no checkpoints here" {
+		t.Fatalf("PauseBlocked = %q", m.PauseBlocked())
 	}
 }
 
@@ -700,13 +757,49 @@ func TestPauseIdleStopsTryingWhenSmolvmCannotCheckpoint(t *testing.T) {
 	if _, err := m.PauseIdle(ctx, old, time.Minute, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != 1 {
-		t.Fatalf("pause attempts = %d, want 1", n)
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != 2 {
+		t.Fatalf("pause attempts = %d, want 2 (each desktop once)", n)
 	}
 	if _, err := m.PauseIdle(ctx, old, time.Minute, time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != 1 {
-		t.Fatalf("pause attempts after the next sweep = %d, want 1", n)
+	if n := strings.Count(strings.Join(rt.Calls(), "\n"), "pause adf-"); n != 2 {
+		t.Fatalf("pause attempts after the next sweep = %d, want 2", n)
+	}
+}
+
+func TestCreateConcurrentRestartsTemplateOncePerFailure(t *testing.T) {
+	rt := fleettest.New()
+	warmTemplate(rt)
+	rt.BranchDelay = 20 * time.Millisecond // every first branch is in flight before any fails
+	rt.BranchErr = func(o smolvm.BranchOpts) error {
+		if rt.Starts[TemplateName] < 1 { // the template has not been restarted yet
+			return errors.New("fork checkpoint failed: fs: Windows checkpoint cannot capture active virtio-fs DAX mappings")
+		}
+		if rt.Machines[TemplateName].State != "running" {
+			return errors.New("branched from a template that is not running")
+		}
+		return nil
+	}
+	m := testManager(rt)
+	const n = 6
+	errs := make(chan error, n)
+	for i := 0; i < n; i++ {
+		go func() {
+			_, err := m.CreateDesktop(ctx, fmt.Sprintf("d%d", i))
+			errs <- err
+		}()
+	}
+	for i := 0; i < n; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	calls := strings.Join(rt.Calls(), "\n")
+	if got := strings.Count(calls, "stop adf-template"); got != 1 {
+		t.Fatalf("template stops = %d, want 1 (one restart for one failure generation):\n%s", got, calls)
+	}
+	if got := strings.Count(calls, "start adf-template"); got != 1 {
+		t.Fatalf("template starts = %d, want 1", got)
 	}
 }

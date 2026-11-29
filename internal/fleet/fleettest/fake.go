@@ -25,6 +25,9 @@ type Fake struct {
 	StartDelay time.Duration
 	// BranchDelay makes Branch take time, so tests can expose admission races.
 	BranchDelay time.Duration
+	// Starts counts the Start calls that succeeded, per machine. Branch hooks run with the
+	// lock held and can read it.
+	Starts map[string]int
 	// StatsFunc decides each Stats result. Nil returns zero stats.
 	StatsFunc func(name string) (smolvm.Stats, error)
 	// Ports records the ports each machine was created or branched with.
@@ -36,6 +39,8 @@ type Fake struct {
 	BranchErr func(o smolvm.BranchOpts) error
 	// PauseErr, when set, fails every Pause with this error.
 	PauseErr error
+	// PauseErrFor, when set, fails the Pause of a machine with its result (called with the lock held).
+	PauseErrFor func(name string) error
 }
 
 // New returns an empty Fake.
@@ -98,6 +103,10 @@ func (f *Fake) Start(_ context.Context, name string, branchable bool) error {
 		return fmt.Errorf("vm not found: %s", name)
 	}
 	m.State, m.Branchable = "running", branchable
+	if f.Starts == nil {
+		f.Starts = map[string]int{}
+	}
+	f.Starts[name]++
 	return nil
 }
 
@@ -225,6 +234,11 @@ func (f *Fake) Pause(_ context.Context, name string) error {
 	f.record("pause " + name)
 	if f.PauseErr != nil {
 		return f.PauseErr
+	}
+	if f.PauseErrFor != nil {
+		if err := f.PauseErrFor(name); err != nil {
+			return err
+		}
 	}
 	m, ok := f.Machines[name]
 	if !ok || m.State != "running" {
