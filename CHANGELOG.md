@@ -12,6 +12,14 @@ skip.
 
 ## [Unreleased]
 
+### Added
+
+- A real Windows installer, `adf-setup-windows-x64.exe`, built and tested by the release
+  workflow. It installs adf and the smolvm it is tested with for the current user (no
+  administrator rights), puts both on the PATH, adds a Start menu entry for the console and an
+  uninstaller, and can add the adf skill and prepare the desktop template. `/VERYSILENT` installs
+  work for scripts. `install.ps1` stays for command-line installs.
+
 ### Fixed
 
 - A long-running `adf mcp` server (or any client from `daemon.Connect`) stayed broken after the

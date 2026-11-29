@@ -3,6 +3,9 @@ name: Release
 # Push a tag vX.Y.Z on main to publish adf for Windows, Apple silicon Macs and Linux, with the
 # matching CHANGELOG.md section as the notes, then update the Homebrew formula on main. A tag
 # with a suffix (vX.Y.Z-rc.1) publishes a prerelease, which the installers and the formula skip.
+# The Windows installer (adf-setup-windows-x64.exe: adf, smolvm, PATH, uninstaller) is built on
+# a Windows runner once the release exists, tested by installing and uninstalling it, and then
+# added to the release with its checksum.
 on:
   push:
     tags: ["v[0-9]*"]
@@ -69,3 +72,39 @@ jobs:
           git add Formula/adf.rb
           git commit -m "chore: update the Homebrew formula for ${GITHUB_REF_NAME}"
           git push origin main
+
+  windows-installer:
+    needs: release
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get adf.exe from the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          "ADF_VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          gh release download $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --pattern "adf_${version}_windows_amd64.zip" --dir work
+          Expand-Archive "work/adf_${version}_windows_amd64.zip" work
+          if (-not (Test-Path "work/adf_${version}_windows_amd64/adf.exe")) { throw 'the release zip has no adf.exe' }
+      - name: Install Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+      - name: Build the installer
+        shell: pwsh
+        run: scripts/build-installer.ps1 -Version $env:ADF_VERSION -AdfExe "work/adf_$($env:ADF_VERSION)_windows_amd64/adf.exe" -OutDir dist
+      - name: Test the installer (install, check, uninstall, check)
+        shell: pwsh
+        run: scripts/test-installer.ps1 -Installer dist/adf-setup-windows-x64.exe -Version $env:ADF_VERSION
+      - name: Add the installer to the release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --pattern checksums.txt --dir dist --clobber
+          $hash = (Get-FileHash -Algorithm SHA256 dist/adf-setup-windows-x64.exe).Hash.ToLower()
+          $sums = Get-Content dist/checksums.txt | Where-Object { $_ -notmatch 'adf-setup-windows-x64.exe' }
+          ($sums + "$hash  adf-setup-windows-x64.exe") -join "`n" | Out-File -Encoding ascii -NoNewline dist/checksums.txt
+          Add-Content -Encoding ascii dist/checksums.txt ""
+          gh release upload $env:GITHUB_REF_NAME dist/adf-setup-windows-x64.exe dist/checksums.txt --repo $env:GITHUB_REPOSITORY --clobber

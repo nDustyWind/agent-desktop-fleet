@@ -55,8 +55,20 @@ run against a real VM, because a full desktop needs a PC with 16 GB of memory.
 
 ## Install
 
-The installers download the latest release from this repository, check its SHA-256 checksum, and
-install smolvm if it is missing:
+**Windows:** download and run
+[`adf-setup-windows-x64.exe`](https://github.com/nDustyWind/agent-desktop-fleet/releases/latest/download/adf-setup-windows-x64.exe).
+It needs no administrator rights and installs everything for your user: adf, the smolvm it is
+tested with, both on your PATH, a Start menu entry for the console, and an uninstaller in
+Windows' Apps list. Tick the two boxes it offers to add the adf skill to your coding agents and
+get the desktop template ready, and you can start straight away. Installing again over an older
+version updates it. To script it:
+
+```powershell
+.df-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="skill,init"   # leave /TASKS out for the programs only
+```
+
+Prefer a command line? The installer scripts download the latest release from this repository,
+check its SHA-256 checksum, and install smolvm if it is missing:
 
 ```powershell
 irm https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.ps1 | iex   # Windows
@@ -66,8 +78,8 @@ irm https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/instal
 curl -fsSL https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main/install.sh | sh   # macOS, Linux
 ```
 
-- **Updating:** run the installer again. It always takes the newest release; set `ADF_VERSION`
-  (for example `0.2.0`) to install a particular one.
+- **Updating:** run the installer (or the script) again. It always takes the newest release; set
+  `ADF_VERSION` (for example `0.2.0`) to make the script install a particular one.
 - **Homebrew** (Apple silicon Macs, Linux):
   `brew tap ndustywind/adf https://github.com/nDustyWind/agent-desktop-fleet && brew install ndustywind/adf/adf`
 - **Releases** and their notes are on the
@@ -80,7 +92,7 @@ Then run `adf doctor`, which checks smolvm and hardware virtualization.
 
 - **Windows 10 or 11 (x64):**
   - [smolvm 1.35.4](https://github.com/smol-machines/smolvm/releases/tag/v1.35.4)
-    (`windows-x86_64`), which `install.ps1` installs. To install it yourself, unzip it and put
+    (`windows-x86_64`), which the installer and `install.ps1` install. To install it yourself, unzip it and put
     `smolvm.exe` on your PATH, or pass `--smolvm PATH`.
   - Don't use smolvm 1.37.0 to 1.37.7 on Windows: they cannot stop or restart machines
     ([smolvm#2473](https://github.com/smol-machines/smolvm/issues/2473)). `adf doctor` warns
@@ -537,8 +549,10 @@ behaviour.
 1. Add the version's section to [CHANGELOG.md](CHANGELOG.md) and merge it to `main`.
 2. Tag `main` and push the tag: `git tag -a v0.3.0 -m "adf v0.3.0" && git push origin v0.3.0`.
 3. The release workflow tests and builds adf for every platform, publishes the release with that
-   changelog section as its notes, and updates the Homebrew formula. The installers pick it up
-   at once.
+   changelog section as its notes, and updates the Homebrew formula. A Windows job then builds
+   the setup program (`scripts/build-installer.ps1`, from `installer/adf.iss`), installs and
+   uninstalls it as a test (`scripts/test-installer.ps1`), and adds it to the release with its
+   checksum. The installers pick the release up at once.
 
 A tag such as `v0.3.0-rc.1` publishes a prerelease, which the installers skip. When the desktop
 image changes, bump `image.Version` in `internal/image/image.go` and push a tag `image-vN` to
