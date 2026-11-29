@@ -28,8 +28,9 @@ type Client struct {
 	Token   string
 	HTTP    *http.Client
 
-	infoOnce sync.Once
-	info     Info
+	pauseMu  sync.Mutex
+	pauseAt  time.Time // when pauseMsg was fetched; zero means not cached
+	pauseMsg string
 
 	evOnce sync.Once
 	evCh   chan activity.Event
@@ -238,13 +239,27 @@ func (c *Client) Capacity(ctx context.Context) (fleet.Capacity, error) {
 	return out, err
 }
 
-// PauseUnsupported implements service.Fleet. It asks the daemon each time, because the
-// daemon can learn at run time that pausing does not work on this computer.
+// pauseTTL is how long a PauseUnsupported answer is reused. The daemon can learn at run time
+// that pausing does not work, so the answer is not kept forever, but 'adf idle' and 'adf status'
+// ask several times in a row and must not pay a round trip (up to 5 s) for each.
+const pauseTTL = 30 * time.Second
+
+// PauseUnsupported implements service.Fleet. When the daemon cannot be asked it returns a
+// reason rather than "", which would claim that pausing works; that answer is not cached.
 func (c *Client) PauseUnsupported() string {
+	c.pauseMu.Lock()
+	defer c.pauseMu.Unlock()
+	if !c.pauseAt.IsZero() && time.Since(c.pauseAt) < pauseTTL {
+		return c.pauseMsg
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	info, _ := c.Info(ctx)
-	return info.PauseUnsupported
+	info, err := c.Info(ctx)
+	if err != nil {
+		return "the adf daemon did not say whether pausing works"
+	}
+	c.pauseAt, c.pauseMsg = time.Now(), info.PauseUnsupported
+	return c.pauseMsg
 }
 
 // ExecStdin implements service.Fleet.

@@ -55,6 +55,20 @@ skip.
   CLI's "idle desktops keep running" line now mean the whole platform cannot pause.
 - A fork now holds the template shared while it branches, like a create, so a template restart
   cannot overlap it.
+- A client that retried a POST after a reset connection could run `run_command`, create or fork
+  twice. Every POST now carries an `Idempotency-Key` that the daemon honours for two minutes: a
+  repeat gets the first response instead of running again. A daemon that was replaced forgets
+  keys, so a command it had started before dying can still run again on the new one.
+- `adf mcp` started a second daemon (which exited after a 5 s wait) when the real one was only
+  slow to answer. A daemon whose process is alive and whose port accepts connections is now
+  treated as busy, after probing with backoff, not as gone.
+- `PauseUnsupported` asked the daemon on every call (up to 5 s each, twice in `adf idle`) and
+  claimed pausing works when the daemon did not answer. It now caches the answer for 30 s and
+  reports that it could not tell.
+- The console token never expired, and on Windows its file (and `daemon.json`) kept the folder's
+  inherited access list. The files are now limited to the current user on Windows, the token
+  is replaced automatically after 30 days, and `adf console --new-token` replaces it at once
+  (it restarts the daemon; desktops keep running) so an old link is refused.
 - `browser_eval` (and `adf browser eval`) failed on a script that used `await` at its top level, which
   agents write all the time. It now runs the script in the protocol's REPL mode, so statements
   and top-level `await` both work (`var a = 1; await 0; a`), the same `let` can be declared in

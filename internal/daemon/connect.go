@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"os/exec"
 	"strings"
@@ -27,10 +29,12 @@ func find(ctx context.Context, dir string, restart func(context.Context) error) 
 	c := api.NewClient(st.APIURL, st.Token)
 	c.SetReauth(func(ctx context.Context) (string, string, error) {
 		cur, err := ReadState(dir) // a restarted daemon publishes a new token
-		if restart != nil && (err != nil || !answers(ctx, cur)) {
-			// The daemon is gone (it was stopped, or crashed and left its state file): a
-			// command line would start a new one, so a long-running client such as
-			// 'adf mcp' does too.
+		if restart != nil && (err != nil || gone(ctx, cur)) {
+			// The daemon is gone (it was stopped, which removes its state file, or crashed and
+			// left it): a command line would start a new one, so a long-running client such
+			// as 'adf mcp' does too. A daemon that is only slow is not gone (see gone). A
+			// deliberate 'adf daemon stop' looks the same as a crash from here: the next
+			// call starts the daemon again, which is what a command line does as well.
 			if err = restart(ctx); err == nil {
 				cur, err = ReadState(dir)
 			}
@@ -191,8 +195,48 @@ func Stop(ctx context.Context, dir string) error {
 
 // answers reports whether the daemon described by st answers right now.
 func answers(ctx context.Context, st State) bool {
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, answerTimeout)
 	defer cancel()
 	_, err := api.NewClient(st.APIURL, st.Token).Info(ctx)
 	return err == nil
+}
+
+// answerTimeout bounds one /info probe; goneProbes is the wait before each probe.
+var (
+	answerTimeout = 2 * time.Second
+	goneProbes    = []time.Duration{0, 250 * time.Millisecond, 750 * time.Millisecond, 1500 * time.Millisecond}
+)
+
+// gone reports whether the daemon described by st is really gone, so that a new one may be
+// started. A daemon that is busy can be slow to answer /info while a client sees a reset, and
+// starting a second one then only makes it exit with ErrRunning after a wait. So a process
+// that no longer exists is gone at once; one that exists is probed with backoff, and when it
+// still does not answer it counts as busy, not gone, as long as its port accepts connections.
+func gone(ctx context.Context, st State) bool {
+	if !proc.Alive(st.PID) {
+		return true
+	}
+	for _, wait := range goneProbes {
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(wait):
+		}
+		if answers(ctx, st) {
+			return false
+		}
+		if !proc.Alive(st.PID) {
+			return true
+		}
+	}
+	u, err := url.Parse(st.APIURL)
+	if err != nil {
+		return true
+	}
+	conn, err := net.DialTimeout("tcp", u.Host, time.Second)
+	if err != nil {
+		return true
+	}
+	conn.Close()
+	return false
 }

@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/activity"
 	"github.com/CodeGeek04/agent-desktop-fleet/internal/httpauth"
@@ -58,6 +59,7 @@ func writeState(dir string, s State) error {
 	if err := os.WriteFile(tmp, b, 0o600); err != nil {
 		return err
 	}
+	_ = makePrivate(tmp)
 	return os.Rename(tmp, statePath(dir))
 }
 
@@ -68,19 +70,43 @@ func removeState(dir string, pid int) {
 	}
 }
 
-// stableToken returns the token kept in dir/name, creating it on first use. The console's
-// link carries one, and a page that stays open across a daemon restart (or a bookmarked
-// link) would be refused for good if every start made a new one. The file is as private as
-// the state file next to it.
+// consoleTokenName is the file in adf's folder that holds the console's token.
+const consoleTokenName = "console.token"
+
+// tokenMaxAge is how long a kept token is used before the next daemon start replaces it, so
+// that a console link that leaked (a screenshot, a shared terminal) does not stay valid forever.
+var tokenMaxAge = 30 * 24 * time.Hour
+
+// stableToken returns the token kept in dir/name, creating it on first use and replacing it
+// when it is older than tokenMaxAge. The console's link carries one, and a page that stays
+// open across a daemon restart (or a bookmarked link) would be refused for good if every start
+// made a new one. The file is private to the current user: 0600 on Unix, and on Windows an
+// access list with only that user.
 func stableToken(dir, name string) (string, error) {
 	path := filepath.Join(dir, name)
-	if b, err := os.ReadFile(path); err == nil {
-		if t := strings.TrimSpace(string(b)); len(t) == 64 {
-			if _, herr := hex.DecodeString(t); herr == nil {
-				return t, nil
+	if fi, err := os.Stat(path); err == nil && time.Since(fi.ModTime()) < tokenMaxAge {
+		if b, err := os.ReadFile(path); err == nil {
+			if t := strings.TrimSpace(string(b)); len(t) == 64 {
+				if _, herr := hex.DecodeString(t); herr == nil {
+					return t, nil
+				}
 			}
 		}
 	}
+	return writeToken(dir, name)
+}
+
+// RotateConsoleToken replaces the console token with a new one and returns it. The running
+// daemon keeps serving the old token until it restarts, so callers restart it afterwards.
+func RotateConsoleToken(dir string) (string, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	return writeToken(dir, consoleTokenName)
+}
+
+func writeToken(dir, name string) (string, error) {
+	path := filepath.Join(dir, name)
 	t, err := httpauth.NewToken()
 	if err != nil {
 		return "", err
@@ -89,6 +115,9 @@ func stableToken(dir, name string) (string, error) {
 	if err := os.WriteFile(tmp, []byte(t+"\n"), 0o600); err != nil {
 		return "", err
 	}
+	// Before the rename, so the token is never in a file other users can read. A failure is
+	// not fatal: the file is in the user's profile, which is private by default.
+	_ = makePrivate(tmp)
 	if err := os.Rename(tmp, path); err != nil {
 		return "", err
 	}
