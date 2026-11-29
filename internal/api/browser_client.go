@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -36,6 +37,10 @@ func (c *Client) Tabs(ctx context.Context, desktop string) ([]browser.Tab, error
 func (c *Client) Open(ctx context.Context, desktop string, req browser.OpenRequest) (browser.Tab, error) {
 	var t browser.Tab
 	err := c.doProgress(ctx, http.MethodPost, desktopPath(desktop, "/browser/tabs"), req, &t)
+	var te *tabError
+	if errors.As(err, &te) {
+		return te.tab, te.err // the tab was made but the page did not finish loading
+	}
 	return t, err
 }
 

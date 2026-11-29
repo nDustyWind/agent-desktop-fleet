@@ -52,7 +52,11 @@ func (s *Server) browserRoutes(mux *http.ServeMux) {
 		if err := unmarshal(body, &req); err != nil {
 			return nil, err
 		}
-		return b.Open(ctx, name, req)
+		tab, err := b.Open(ctx, name, req)
+		if err != nil && tab.ID != "" {
+			return nil, &tabError{tab: tab, err: err}
+		}
+		return tab, err
 	})))
 	mux.HandleFunc("DELETE /v1/desktops/{name}/browser/tabs/{tab}", s.onDesktop(func(ctx context.Context, name string, r *http.Request) (any, error) {
 		return nil, b.CloseTab(ctx, name, r.PathValue("tab"))

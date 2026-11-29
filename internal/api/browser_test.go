@@ -241,3 +241,30 @@ func TestBrowserMCPToolsOverTheClient(t *testing.T) {
 	}
 	call("browser_close", map[string]any{"desktop": "d", "tab": tab})
 }
+
+// A page that does not finish loading in time is an error, but its tab exists (in a context
+// of its own, when asked for): the caller must get the tab ID to use or close it.
+func TestOpenThatTimesOutStillReturnsTheTab(t *testing.T) {
+	_, c := browserDaemon(t)
+	release := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = io.WriteString(w, "<html><body>start")
+		w.(http.Flusher).Flush()
+		<-release // the page never completes, so it never fires load
+	}))
+	defer slow.Close()
+	defer close(release)
+	ctx := context.Background()
+	tab, err := c.Open(ctx, "d", browser.OpenRequest{URL: slow.URL, Wait: "load", TimeoutMS: 1500,
+		NewContext: &browser.ContextRequest{}})
+	if err == nil || !strings.Contains(err.Error(), "did not reach load") {
+		t.Fatalf("open = %+v, %v; want a load timeout", tab, err)
+	}
+	if tab.ID == "" {
+		t.Fatalf("the timed-out open returned no tab, so the new tab cannot be used or closed: %v", err)
+	}
+	if err := c.CloseTab(ctx, "d", tab.ID); err != nil {
+		t.Fatalf("closing the tab that timed out: %v", err)
+	}
+}

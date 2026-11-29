@@ -14,6 +14,10 @@ skip.
 
 ### Fixed
 
+- When `browser_open` (or `adf browser open`) timed out waiting for a page to load, the error came
+  back without the tab ID through the daemon, although the tab (and an isolated context made
+  for it) was open. The caller could neither use nor close it. The tab now comes back with
+  the error, as it already did when adf ran in one process.
 - `adf exec` always exited with 1 when the guest command failed. It now exits with the
   guest command's own status, so scripts can test it.
 - Closing an isolated browser context (or finishing `browser run`) left it in the context

@@ -8,6 +8,7 @@ package api
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 
@@ -132,10 +133,28 @@ type WireError struct {
 	Stdout   []byte `json:"stdout,omitempty"`
 	// For KindRuntime: smolvm's error code, such as NOT_FOUND.
 	Code string `json:"code,omitempty"`
+	// A browser open that made its tab but failed after (a page that did not load in time):
+	// the tab, so the caller can still use or close it.
+	Tab json.RawMessage `json:"tab,omitempty"`
 }
+
+// tabError is an error that comes with the browser tab the call had already opened.
+type tabError struct {
+	tab browser.Tab
+	err error
+}
+
+func (e *tabError) Error() string { return e.err.Error() }
+func (e *tabError) Unwrap() error { return e.err }
 
 // toWire classifies err and picks the HTTP status for it.
 func toWire(err error) (int, WireError) {
+	var te *tabError
+	if errors.As(err, &te) {
+		status, w := toWire(te.err)
+		w.Tab, _ = json.Marshal(te.tab)
+		return status, w
+	}
 	w := WireError{Message: err.Error(), Kind: KindInternal}
 	var ee *runner.ExitError
 	var se *smolvm.Error
@@ -210,6 +229,13 @@ func toWire(err error) (int, WireError) {
 
 // fromWire rebuilds an error that behaves like the original under errors.Is and errors.As.
 func fromWire(w WireError) error {
+	if len(w.Tab) > 0 {
+		var t browser.Tab
+		if json.Unmarshal(w.Tab, &t) == nil && t.ID != "" {
+			w.Tab = nil
+			return &tabError{tab: t, err: fromWire(w)}
+		}
+	}
 	switch w.Kind {
 	case KindExit:
 		return &runner.ExitError{Name: w.Program, Code: w.ExitCode, Stderr: w.Stderr}
