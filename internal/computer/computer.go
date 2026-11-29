@@ -300,8 +300,24 @@ func (c *Computer) Key(ctx context.Context, combo string) error {
 			return fmt.Errorf("%w: key %q", ErrInvalid, k)
 		}
 	}
-	_, err := c.xdotool(ctx, append([]string{"key", "--"}, keys...)...)
-	return err
+	return c.xdotoolKeys(ctx, append([]string{"key", "--"}, keys...)...)
+}
+
+// keyScript runs xdotool with its stderr in the output: xdotool exits 0 for a key name it
+// does not know and only warns on stderr, which the caller would never see.
+const keyScript = `d=$1; shift; DISPLAY=$d xdotool "$@" 2>&1`
+
+// xdotoolKeys runs a key command and fails when xdotool did not know a key name.
+func (c *Computer) xdotoolKeys(ctx context.Context, args ...string) error {
+	out, err := c.exec(ctx, nil, append([]string{"sh", "-c", keyScript, "sh", c.screen.Display}, args...)...)
+	if err != nil {
+		return err
+	}
+	if i := bytes.Index(out, []byte("No such key name")); i >= 0 {
+		line, _, _ := strings.Cut(string(out[i:]), "\n")
+		return fmt.Errorf("%w: %s", ErrInvalid, strings.TrimSpace(line))
+	}
+	return nil
 }
 
 // KeyDown presses and holds a key or chord, such as "shift" or "ctrl+a", until KeyUp.
@@ -316,8 +332,7 @@ func (c *Computer) keyEvent(ctx context.Context, verb, key string) error {
 	if !keyRE.MatchString(key) {
 		return fmt.Errorf("%w: key %q", ErrInvalid, key)
 	}
-	_, err := c.xdotool(ctx, verb, "--", key)
-	return err
+	return c.xdotoolKeys(ctx, verb, "--", key)
 }
 
 var pngMagic = []byte("\x89PNG\r\n\x1a\n")

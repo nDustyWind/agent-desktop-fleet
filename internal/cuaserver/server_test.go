@@ -283,7 +283,7 @@ func TestAliases(t *testing.T) {
 	mustSucceed(t, on(t, ts, "type", map[string]any{"text": "x"}))
 	want := []string{
 		"exec adf-a env DISPLAY=:1 xdotool mousemove 1 2 click 1",
-		"exec adf-a env DISPLAY=:1 xdotool key -- Return",
+		"exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 key -- Return",
 		"exec adf-a env DISPLAY=:1 xdotool type --delay 12 -- x",
 	}
 	if got := execsAfter(rt, 0); !reflect.DeepEqual(got, want) {

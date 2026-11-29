@@ -26,6 +26,11 @@ var screen = Screen{Display: ":1", Width: 1280, Height: 800}
 
 func xdo(args ...string) []string { return append([]string{"env", "DISPLAY=:1", "xdotool"}, args...) }
 
+// xdoKey is how key presses reach the desktop: through keyScript, to see xdotool's warnings.
+func xdoKey(args ...string) []string {
+	return append([]string{"sh", "-c", keyScript, "sh", ":1"}, args...)
+}
+
 func TestActionsBuildXdotoolCommands(t *testing.T) {
 	cases := []struct {
 		name string
@@ -45,8 +50,8 @@ func TestActionsBuildXdotoolCommands(t *testing.T) {
 		{"scroll up", func(c *Computer) error { return c.Scroll(ctx, 100, 200, ScrollUp, 1) },
 			xdo("mousemove", "100", "200", "click", "--repeat", "1", "4")},
 		{"type", func(c *Computer) error { return c.Type(ctx, "-n hello") }, xdo("type", "--delay", "12", "--", "-n hello")},
-		{"key", func(c *Computer) error { return c.Key(ctx, "ctrl+l") }, xdo("key", "--", "ctrl+l")},
-		{"key sequence", func(c *Computer) error { return c.Key(ctx, "ctrl+a  BackSpace") }, xdo("key", "--", "ctrl+a", "BackSpace")},
+		{"key", func(c *Computer) error { return c.Key(ctx, "ctrl+l") }, xdoKey("key", "--", "ctrl+l")},
+		{"key sequence", func(c *Computer) error { return c.Key(ctx, "ctrl+a  BackSpace") }, xdoKey("key", "--", "ctrl+a", "BackSpace")},
 		{"click here", func(c *Computer) error { return c.ClickAt(ctx, nil, Right, 1) }, xdo("click", "3")},
 		{"double click here", func(c *Computer) error { return c.ClickAt(ctx, nil, Left, 2) },
 			xdo("click", "--repeat", "2", "--delay", "80", "1")},
@@ -63,8 +68,8 @@ func TestActionsBuildXdotoolCommands(t *testing.T) {
 			xdo("mousedown", "2", "mousemove", "9", "10", "mouseup", "2")},
 		{"scroll here", func(c *Computer) error { return c.ScrollAt(ctx, nil, ScrollRight, 2) },
 			xdo("click", "--repeat", "2", "7")},
-		{"key down", func(c *Computer) error { return c.KeyDown(ctx, "shift") }, xdo("keydown", "--", "shift")},
-		{"key up", func(c *Computer) error { return c.KeyUp(ctx, "Next") }, xdo("keyup", "--", "Next")},
+		{"key down", func(c *Computer) error { return c.KeyDown(ctx, "shift") }, xdoKey("keydown", "--", "shift")},
+		{"key up", func(c *Computer) error { return c.KeyUp(ctx, "Next") }, xdoKey("keyup", "--", "Next")},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -216,5 +221,19 @@ func TestTypeTurnsNewlinesIntoReturn(t *testing.T) {
 	}
 	if !reflect.DeepEqual(r.argv, want) {
 		t.Fatalf("argv = %q\nwant   %q", r.argv, want)
+	}
+}
+
+func TestKeyReportsAnUnknownKeyName(t *testing.T) {
+	exec := func(_ context.Context, _ io.Reader, argv ...string) ([]byte, error) {
+		return []byte("No such key name 'notakey'. Ignoring it.\n"), nil // xdotool exits 0 here
+	}
+	c := New(exec, Screen{Display: ":1", Width: 1280, Height: 800})
+	err := c.Key(context.Background(), "notakey")
+	if !errors.Is(err, ErrInvalid) || !strings.Contains(err.Error(), "notakey") {
+		t.Fatalf("Key(notakey) = %v, want an invalid-input error naming the key", err)
+	}
+	if err := c.KeyDown(context.Background(), "notakey"); !errors.Is(err, ErrInvalid) {
+		t.Fatalf("KeyDown(notakey) = %v", err)
 	}
 }

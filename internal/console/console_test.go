@@ -329,7 +329,7 @@ func TestInputKeys(t *testing.T) {
 	_, ts := newServer(t, rt, Options{})
 	do(t, ts, "POST", "/api/desktops/a/input", `{"kind":"key","key":"l","ctrl":true}`, true)
 	do(t, ts, "POST", "/api/desktops/a/input", `{"kind":"key","key":"a"}`, true)
-	if countCalls(rt, "xdotool key -- ctrl+l") != 1 || countCalls(rt, "xdotool type --delay 12 -- a") != 1 {
+	if countCalls(rt, "sh :1 key -- ctrl+l") != 1 || countCalls(rt, "xdotool type --delay 12 -- a") != 1 {
 		t.Fatalf("calls = %q", rt.Calls())
 	}
 }

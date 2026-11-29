@@ -12,7 +12,12 @@ import (
 
 func b64(b []byte) string { return base64.StdEncoding.EncodeToString(b) }
 
-func xdo(args string) string { return "exec adf-a env DISPLAY=:1 xdotool " + args }
+func xdo(args string) string {
+	if strings.HasPrefix(args, "key -- ") || strings.HasPrefix(args, "keydown") || strings.HasPrefix(args, "keyup") { // key presses go through a wrapper that surfaces xdotool's warnings
+		return "exec adf-a sh -c d=$1; shift; DISPLAY=$d xdotool \"$@\" 2>&1 sh :1 " + args
+	}
+	return "exec adf-a env DISPLAY=:1 xdotool " + args
+}
 
 func TestInputCommandArgv(t *testing.T) {
 	cases := []struct {
