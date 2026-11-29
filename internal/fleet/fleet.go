@@ -804,7 +804,17 @@ func (m *Manager) Exec(ctx context.Context, name string, argv ...string) ([]byte
 // ExecStdin runs argv inside a desktop with stdin as its input and returns its stdout. It
 // goes through the desktop's guest agent when one is connected.
 func (m *Manager) ExecStdin(ctx context.Context, name string, stdin io.Reader, argv ...string) ([]byte, error) {
-	return m.guestExec(ctx, DesktopPrefix+name, stdin, argv...)
+	return m.guestExec(ctx, m.machineOf(ctx, name), stdin, argv...)
+}
+
+// machineOf returns the runtime machine that currently is the desktop called name. After a
+// fork or a profile save the desktop continues as "adf-NAME-2" (or -3 and so on) and the
+// machine called "adf-NAME" is the frozen base, so the name alone does not identify it.
+func (m *Manager) machineOf(ctx context.Context, name string) string {
+	if mc, err := m.findDesktop(ctx, name); err == nil && mc != nil {
+		return mc.Name
+	}
+	return DesktopPrefix + name
 }
 
 // agent returns the connected guest agent for machine, or nil.
@@ -852,8 +862,8 @@ func (m *Manager) guestExec(ctx context.Context, machine string, stdin io.Reader
 // Computer returns the computer-use actions for a desktop. An action on a stopped desktop
 // (for example after the host rebooted) starts it and retries once, so agents are not stuck.
 func (m *Manager) Computer(name string) *computer.Computer {
-	machine := DesktopPrefix + name
 	exec := func(ctx context.Context, stdin io.Reader, argv ...string) ([]byte, error) {
+		machine := m.machineOf(ctx, name)
 		out, err := m.guestExec(ctx, machine, stdin, argv...)
 		if err == nil || stdin != nil || !m.isAsleep(ctx, machine, err) {
 			return out, err
@@ -862,12 +872,12 @@ func (m *Manager) Computer(name string) *computer.Computer {
 		if serr := m.Start(ctx, name); serr != nil {
 			return out, fmt.Errorf("%w (starting the stopped desktop also failed: %v)", err, serr)
 		}
-		return m.guestExec(ctx, machine, stdin, argv...)
+		return m.guestExec(ctx, m.machineOf(ctx, name), stdin, argv...)
 	}
 	c := computer.New(exec, computer.Screen{Display: image.Display, Width: image.Width, Height: image.Height})
 	if m.Agents != nil {
 		c.Capture = func(ctx context.Context, format string, quality int) ([]byte, error) {
-			a := m.agent(ctx, machine)
+			a := m.agent(ctx, m.machineOf(ctx, name))
 			if a == nil {
 				return nil, computer.ErrNoCapture
 			}
@@ -882,7 +892,7 @@ func (m *Manager) Stats(ctx context.Context, name string) (smolvm.Stats, error) 
 	if err := ValidateName(name); err != nil {
 		return smolvm.Stats{}, err
 	}
-	return m.RT.Stats(ctx, DesktopPrefix+name)
+	return m.RT.Stats(ctx, m.machineOf(ctx, name))
 }
 
 // Usage returns a running desktop's CPU and memory use in one call to its guest agent, or
@@ -891,12 +901,13 @@ func (m *Manager) Usage(ctx context.Context, name string) (Usage, error) {
 	if err := ValidateName(name); err != nil {
 		return Usage{}, err
 	}
-	if a := m.agent(ctx, DesktopPrefix+name); a != nil {
+	machine := m.machineOf(ctx, name)
+	if a := m.agent(ctx, machine); a != nil {
 		if u, err := a.Stats(ctx); err == nil {
 			return u, nil
 		}
 	}
-	st, err := m.RT.Stats(ctx, DesktopPrefix+name)
+	st, err := m.RT.Stats(ctx, machine)
 	if err != nil {
 		return Usage{}, err
 	}
@@ -932,7 +943,7 @@ func (m *Manager) Memory(ctx context.Context, name string) (GuestMemory, error) 
 	if err := ValidateName(name); err != nil {
 		return GuestMemory{}, err
 	}
-	out, err := m.RT.Exec(ctx, DesktopPrefix+name, nil, "cat", "/proc/meminfo")
+	out, err := m.RT.Exec(ctx, m.machineOf(ctx, name), nil, "cat", "/proc/meminfo")
 	if err != nil {
 		return GuestMemory{}, err
 	}

@@ -260,3 +260,41 @@ func TestStoppedForkableDesktopsBootAsBranchSources(t *testing.T) {
 		t.Fatalf("calls:\n%s", calls)
 	}
 }
+
+// After a fork on Windows the desktop continues as adf-a-2 and adf-a is the frozen base, so
+// everything that reaches a desktop by its name must go to the continuation.
+func TestDesktopActionsReachTheContinuationAfterAFork(t *testing.T) {
+	ctx := context.Background()
+	rt := fleettest.New()
+	warmTemplate(rt)
+	m := forkManager(rt, true)
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.Fork(ctx, "a", "b"); err != nil {
+		t.Fatal(err)
+	}
+	rt.Machines["adf-a"].State = "frozen" // exec into a frozen base fails, as in smolvm
+	before := len(rt.Calls())
+	if _, err := m.Exec(ctx, "a", "echo", "hi"); err != nil {
+		t.Fatalf("Exec on the forked source: %v", err)
+	}
+	_, _ = m.Memory(ctx, "a") // the fake returns no /proc/meminfo, only the call matters
+	if err := m.Computer("a").Move(ctx, 10, 10); err != nil {
+		t.Fatalf("Move on the forked source: %v", err)
+	}
+	var execs []string
+	for _, c := range rt.Calls()[before:] {
+		if strings.HasPrefix(c, "exec ") {
+			execs = append(execs, c)
+		}
+	}
+	if len(execs) == 0 {
+		t.Fatal("no exec reached any machine")
+	}
+	for _, c := range execs {
+		if !strings.HasPrefix(c, "exec adf-a-2 ") {
+			t.Fatalf("an action on desktop a went to the wrong machine: %q (all: %v)", c, execs)
+		}
+	}
+}
