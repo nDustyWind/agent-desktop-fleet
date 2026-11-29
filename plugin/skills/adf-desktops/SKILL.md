@@ -56,7 +56,8 @@ For anything in a web page, the `browser_*` tools are faster and more exact than
 A desktop has little memory, which a page with dozens of ad and tracking scripts (news sites, video pages) can use up, and Chromium then stops answering. adf already runs Chromium lean (no site isolation, capped renderers). To keep a desktop alive:
 - for ad-heavy pages call `egress_set` with `block_trackers: true` before opening them: the same page then uses about a fifth less memory and loads faster, with the same content (consent tools and CDNs are left alone)
 - load one heavy page at a time per desktop, and close its tab or context before the next; use more desktops (one agent each) rather than more tabs
-- these pages never go idle: open them with `wait: "domcontentloaded"` or `"none"` instead of `load` or `networkidle`, then wait for what you need with `browser_eval`
+- these pages never go idle: open them with `wait: "domcontentloaded"` or `"none"` instead of `load` or `networkidle`, then wait for what you need with `browser_eval` (it accepts several statements and top-level `await`, and returns the last value)
+- images below the fold load when scrolled (the pages mark them lazy): to get them, scroll in steps inside one `browser_eval`, for example `for (let y = 0; y < document.documentElement.scrollHeight; y += 600) { scrollBy(0, 600); await new Promise(r => setTimeout(r, 250)) }`
 - if `browser_open` reports the page did not load in time, the tab still exists and its ID comes back with the error (or is in `browser_tabs`): use it or close it, and don't open it again
 - `fleet_status` shows each running desktop's memory and whether its browser answers, and an `attention` list for desktops nearly out of memory or hung: check it when a desktop stops responding
 - if a browser call says the browser did not answer, or `fleet_status` says the browser is unresponsive, Chromium is stuck: delete that desktop and start a fresh one, rather than retrying

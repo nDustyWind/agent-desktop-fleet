@@ -37,7 +37,10 @@ skip.
 ### Fixed
 
 - `browser_eval` (and `adf browser eval`) failed on a script that used `await` at its top level, which
-  agents write all the time. It now runs such an expression inside an async function.
+  agents write all the time. It now runs the script in the protocol's REPL mode, so statements
+  and top-level `await` both work (`var a = 1; await 0; a`), the same `let` can be declared in
+  two calls, and the last statement's value is returned. A browser that rejects the flag gets
+  the old evaluation with an async wrapper.
 - `press_key`, `key_down` and `key_up` lost xdotool's own message when it failed for a reason
   other than an unknown key name (such as no display), leaving "no output on stderr".
 - A browser context whose close failed or timed out was still treated as gone, so its tabs

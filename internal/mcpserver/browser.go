@@ -76,7 +76,7 @@ type browserExtractIn struct {
 type browserEvalIn struct {
 	Desktop    string `json:"desktop" jsonschema:"name of the desktop"`
 	Tab        string `json:"tab" jsonschema:"tab ID"`
-	Expression string `json:"expression" jsonschema:"JavaScript expression evaluated in the page; promises are awaited and the value is returned as JSON"`
+	Expression string `json:"expression" jsonschema:"JavaScript run in the page: one expression or several statements, top-level await allowed; the value of the last statement is returned as JSON"`
 }
 
 type browserScreenshotIn struct {
@@ -154,7 +154,7 @@ func (t *tools) addBrowser(s *mcp.Server) {
 	}, t.browserExtract)
 	mcp.AddTool(s, &mcp.Tool{
 		Name:        "browser_eval",
-		Description: "Evaluate a JavaScript expression in a tab and return its value as JSON.",
+		Description: "Run JavaScript in a tab and return the value of its last statement as JSON. Statements and top-level await are allowed, and promises are awaited.",
 		Annotations: &mcp.ToolAnnotations{DestructiveHint: ptr(true)},
 	}, recorded(t, "browser_eval", func(in browserEvalIn) string { return in.Desktop }, nil, t.browserEval))
 	mcp.AddTool(s, &mcp.Tool{
