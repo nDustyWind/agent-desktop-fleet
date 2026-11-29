@@ -4,9 +4,11 @@
 
 .DESCRIPTION
   Installs into a temporary folder for the current user, so it needs no administrator rights.
-  It does not pass /TASKS, so no skill is installed and no template is built. It changes the
-  user's PATH while installed and puts it back on uninstall, and it fails if either does not
-  work. The release workflow runs it before publishing the installer.
+  It deselects the skill and template tasks (/MERGETASKS="!skill,!init"), which are ticked by
+  default even in a silent install, so it never touches the agent skills or the desktop
+  template. It changes the user's PATH while installed and puts it back on uninstall, and it
+  fails if either does not work. If a check fails it still uninstalls, so the computer is left
+  as it was found. The release workflow runs it before publishing the installer.
 #>
 param(
     [string] $Installer = (Join-Path $PSScriptRoot '..\dist\adf-setup-windows-x64.exe'),
@@ -22,15 +24,17 @@ function Check([bool]$ok, [string]$what) {
     if (-not $ok) { throw "installer test failed: $what" }
     Write-Host "ok   $what"
 }
+$shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\adf console.lnk'
 function UserPath { [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ } }
 
 $pathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
 try {
-    $p = Start-Process $Installer -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/DIR=`"$dir`"", "/LOG=`"$log`""
+    $p = Start-Process $Installer -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=`"!skill,!init`"", "/DIR=`"$dir`"", "/LOG=`"$log`""
     Check ($p.ExitCode -eq 0) "installer exits 0 (got $($p.ExitCode))"
     Check (Test-Path (Join-Path $dir 'adf.exe')) 'adf.exe is installed'
     Check (Test-Path (Join-Path $dir 'smolvm\smolvm.exe')) 'smolvm.exe is installed beside its files'
     Check (Test-Path (Join-Path $dir 'smolvm\overlay-template.ext4')) 'smolvm templates are installed'
+    Check (Test-Path $shortcut) 'the Start menu entry exists'
     Check ((UserPath) -contains $dir) 'adf is on the user PATH'
     Check ((UserPath) -contains (Join-Path $dir 'smolvm')) 'smolvm is on the user PATH'
     $reported = & (Join-Path $dir 'adf.exe') --version
@@ -45,10 +49,17 @@ try {
     for ($i = 0; $i -lt 50 -and (Test-Path (Join-Path $dir 'adf.exe')); $i++) { Start-Sleep -Milliseconds 200 }
     Check (-not (Test-Path (Join-Path $dir 'adf.exe'))) 'adf.exe is removed'
     Check (-not (Test-Path (Join-Path $dir 'smolvm'))) 'smolvm is removed'
+    Check (-not (Test-Path $shortcut)) 'the Start menu entry is removed'
     Check ((UserPath) -notcontains $dir) 'adf is off the user PATH'
     Check ((UserPath) -notcontains (Join-Path $dir 'smolvm')) 'smolvm is off the user PATH'
     Check (([Environment]::GetEnvironmentVariable('Path', 'User')) -eq $pathBefore) 'the user PATH is exactly as before'
 } finally {
+    # After a failed check the install may still be there: uninstall it so nothing is left behind.
+    $left = if (Test-Path $dir) { Get-ChildItem $dir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+    if ($left) {
+        Start-Process $left.FullName -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" | Out-Null
+        Start-Sleep -Seconds 2
+    }
     if (Test-Path $dir) { Remove-Item -Recurse -Force $dir -ErrorAction SilentlyContinue }
 }
 Write-Host 'installer test passed'

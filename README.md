@@ -64,7 +64,8 @@ get the desktop template ready, and you can start straight away. Installing agai
 version updates it. To script it:
 
 ```powershell
-.df-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="skill,init"   # leave /TASKS out for the programs only
+.\adf-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES                              # programs, skill and template
+.\adf-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /MERGETASKS="!skill,!init"   # programs only
 ```
 
 Prefer a command line? The installer scripts download the latest release from this repository,

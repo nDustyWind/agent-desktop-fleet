@@ -4,12 +4,12 @@
 ;   iscc /DAppVersion=0.3.0 /DStageDir=C:\stage /DOutDir=C:\out installer\adf.iss
 ;
 ; The installer is per-user (no administrator rights, nothing outside the user's profile). It
-; puts adf and smolvm in %LOCALAPPDATA%\Programs\adf, adds both to the user's PATH, and can
-; install the adf skill and prepare the desktop template. Silent install:
+; puts adf and smolvm in %LOCALAPPDATA%\Programs\adf, adds both to the user's PATH, and offers to
+; install the adf skill and prepare the desktop template. Both are ticked by default, in a
+; silent install too. Silent installs:
 ;
-;   adf-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /TASKS="skill,init"
-;
-; Leave /TASKS out to install only the programs.
+;   adf-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES                              everything
+;   adf-setup-windows-x64.exe /VERYSILENT /SUPPRESSMSGBOXES /MERGETASKS="!skill,!init"   programs only
 
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -69,7 +69,7 @@ Source: "{#StageDir}\smolvm\*"; DestDir: "{app}\smolvm"; Flags: ignoreversion re
 
 [Registry]
 ; Remembers that this installer added the skill, so uninstalling removes only what it added.
-Root: HKCU; Subkey: "Softwaredf-installer"; ValueType: dword; ValueName: "SkillInstalled"; ValueData: 1; Flags: uninsdeletekey; Tasks: skill
+Root: HKCU; Subkey: "Software\adf-installer"; ValueType: dword; ValueName: "SkillInstalled"; ValueData: 1; Flags: uninsdeletekey; Tasks: skill
 
 [Icons]
 Name: "{autoprograms}\adf console"; Filename: "{app}\adf.exe"; Parameters: "console"; Comment: "Watch every adf desktop live"; Flags: runminimized
@@ -141,7 +141,7 @@ function SkillAddedByInstaller: Boolean;
 var
   Value: Cardinal;
 begin
-  Result := RegQueryDWordValue(HKEY_CURRENT_USER, 'Softwaredf-installer', 'SkillInstalled', Value) and (Value = 1);
+  Result := RegQueryDWordValue(HKEY_CURRENT_USER, 'Software\adf-installer', 'SkillInstalled', Value) and (Value = 1);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
