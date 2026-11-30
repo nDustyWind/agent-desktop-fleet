@@ -103,6 +103,14 @@ func Start(bin string) (*Browser, error) {
 
 // Stop kills the browser and removes its profile.
 func (b *Browser) Stop() {
+	if runtime.GOOS == "windows" {
+		// The process that was started is not always the browser: Chrome can hand over to
+		// a process that is not its child, and killing one process leaves the renderer,
+		// GPU and utility processes (and the locked profile) behind. Kill every process
+		// whose command line names this profile directory, which is unique to this run.
+		script := fmt.Sprintf(`Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -like '*%s*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }`, filepath.Base(b.dir))
+		_ = exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).Run()
+	}
 	_ = b.cmd.Process.Kill()
 	_, _ = b.cmd.Process.Wait()
 	for range 20 { // Windows keeps the profile locked for a moment after exit

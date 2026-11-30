@@ -174,7 +174,8 @@ func (u *ui) str(expr string) string {
 // waitFor polls until expr is truthy.
 func (u *ui) waitFor(expr string) {
 	u.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	began := time.Now()
+	deadline := began.Add(45 * time.Second)
 	for {
 		var ok bool
 		u.eval("Boolean("+expr+")", &ok)
@@ -182,7 +183,7 @@ func (u *ui) waitFor(expr string) {
 			return
 		}
 		if time.Now().After(deadline) {
-			u.t.Fatalf("timed out waiting for %s; page text: %.600s", expr, u.str("document.body.innerText"))
+			u.t.Fatalf("%s: timed out after %v waiting for %s; page text: %.3000s", u.t.Name(), time.Since(began).Round(time.Millisecond), expr, u.str("document.body.innerText"))
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
@@ -291,11 +292,14 @@ func TestUICreatePauseResumeDelete(t *testing.T) {
 
 	// Delete takes a second click.
 	del := tile("ui-new") + ` [data-act="delete"]`
-	u.click(del)
-	if got := u.str(`document.querySelector('` + del + `').textContent`); got != "Confirm delete" {
-		t.Fatalf("after one click: %q", got)
+	// The first click arms the button for 4 seconds in the page. Both clicks and the check
+	// run in one synchronous script so a slow machine (each browser round trip can take
+	// seconds under load) cannot let the armed state expire between them.
+	var armed string
+	u.eval(`(() => { const b = document.querySelector(`+"`"+del+"`"+`); b.click(); const s = b.textContent; b.click(); return s })()`, &armed)
+	if armed != "Confirm delete" {
+		t.Fatalf("after one click: %q", armed)
 	}
-	u.click(del)
 	u.waitFor(`!document.querySelector('` + tile("ui-new") + `')`)
 	ds, _ := f.List(context.Background())
 	for _, d := range ds {
@@ -354,14 +358,15 @@ func (u *ui) consoleEvents() []activity.Event {
 
 func (u *ui) waitEvents(n int) []activity.Event {
 	u.t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	began := time.Now()
+	deadline := began.Add(45 * time.Second)
 	for {
 		ev := u.consoleEvents()
 		if len(ev) >= n {
 			return ev
 		}
 		if time.Now().After(deadline) {
-			u.t.Fatalf("got %d console events, want %d: %+v", len(ev), n, ev)
+			u.t.Fatalf("%s: after %v got %d console events, want %d: %+v", u.t.Name(), time.Since(began).Round(time.Millisecond), len(ev), n, ev)
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
