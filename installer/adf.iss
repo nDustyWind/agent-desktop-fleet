@@ -187,6 +187,14 @@ begin
     RegWriteStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', Added);
     RegWriteDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', NewAbsent);
     Log('PATH: appended ' + Added);
+  end
+  else if not RegValueExists(HKEY_CURRENT_USER, FlagKey, 'PathSuffix') then
+  begin
+    // Both entries were already on PATH (the user's own): record that this install added
+    // nothing, so uninstalling removes nothing.
+    RegWriteStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', '');
+    RegWriteDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', 0);
+    Log('PATH: the entries were already there, nothing appended');
   end;
   RegWriteStringValue(HKEY_CURRENT_USER, FlagKey, 'InstallDir', App);
 end;
@@ -216,45 +224,153 @@ begin
   end;
 end;
 
-// RemoveInstallerPath undoes AddInstallerPath for App. When PATH still ends with the exact text
-// the installer appended, that text is cut off. Otherwise (the user edited PATH since, or an
-// older installer wrote it) only the entries App and App\smolvm are removed. A PATH that did
-// not exist before the install is deleted again when nothing else is left in it.
+// RemoveListed removes each entry named in List (entries separated by semicolons) from Paths.
+function RemoveListed(var Paths: string; List: string): Boolean;
+var
+  P: Integer;
+  Item: string;
+begin
+  Result := False;
+  while List <> '' do
+  begin
+    P := Pos(';', List);
+    if P = 0 then
+    begin
+      Item := List;
+      List := '';
+    end
+    else
+    begin
+      Item := Copy(List, 1, P - 1);
+      Delete(List, 1, P);
+    end;
+    if (Item <> '') and RemoveEntry(Paths, Item) then
+      Result := True;
+  end;
+end;
+
+// RemoveInstallerPath undoes AddInstallerPath for App, removing only what this installer added.
+// When the install left a record (PathSuffix, possibly empty): if PATH still ends with the exact
+// text appended, that text is cut off; otherwise (the user edited PATH since) only the entries
+// named in the record are removed; an empty record removes nothing. Only when there is no record
+// at all (an install by an older installer) are App and App\smolvm removed by name. A PATH that
+// did not exist before the install is deleted again when nothing else is left in it.
 procedure RemoveInstallerPath(App: string);
 var
-  Cur, Suffix, RecDir: string;
+  Cur, Suffix: string;
   ValueType, WasAbsent: Cardinal;
-  Changed: Boolean;
+  HasRecord, Changed: Boolean;
 begin
-  if not GetPathRaw(Cur, ValueType) then
-    exit;
-  Suffix := '';
-  RecDir := '';
-  WasAbsent := 0;
-  RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', Suffix);
-  RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'InstallDir', RecDir);
-  RegQueryDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', WasAbsent);
-  Changed := False;
-  if (RecDir <> '') and SameText(RecDir, App) and EndsWithExact(Cur, Suffix) then
+  HasRecord := RegValueExists(HKEY_CURRENT_USER, FlagKey, 'PathSuffix');
+  if GetPathRaw(Cur, ValueType) then
   begin
-    Delete(Cur, Length(Cur) - Length(Suffix) + 1, Length(Suffix));
-    Changed := True;
+    Suffix := '';
+    WasAbsent := 0;
+    RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', Suffix);
+    RegQueryDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', WasAbsent);
+    Changed := False;
+    if HasRecord then
+    begin
+      if EndsWithExact(Cur, Suffix) then
+      begin
+        Delete(Cur, Length(Cur) - Length(Suffix) + 1, Length(Suffix));
+        Changed := True;
+      end
+      else
+        Changed := RemoveListed(Cur, Suffix);
+    end
+    else
+    begin
+      if RemoveEntry(Cur, App) then Changed := True;
+      if RemoveEntry(Cur, App + '\smolvm') then Changed := True;
+    end;
+    if Changed then
+    begin
+      if (Cur = '') and (WasAbsent = 1) then
+        RegDeleteValue(HKEY_CURRENT_USER, EnvKey, 'Path')
+      else
+        SetPathRaw(Cur, ValueType);
+      Log('PATH: removed the entries of ' + App);
+    end;
+  end;
+  RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix');
+  RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent');
+end;
+
+type
+  TShellExecInfo = record
+    cbSize: Cardinal;
+    fMask: Cardinal;
+    Wnd: Cardinal;
+    lpVerb: String;
+    lpFile: String;
+    lpParameters: String;
+    lpDirectory: String;
+    nShow: Integer;
+    hInstApp: Cardinal;
+    lpIDList: Cardinal;
+    lpClass: String;
+    hkeyClass: Cardinal;
+    dwHotKey: Cardinal;
+    hIconOrMonitor: Cardinal;
+    hProcess: Cardinal;
+  end;
+
+function ShellExecuteExW(var Info: TShellExecInfo): Boolean;
+  external 'ShellExecuteExW@shell32.dll stdcall';
+function WaitForSingleObject(hHandle, Milliseconds: Cardinal): Cardinal;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function TerminateProcess(hProcess, ExitCode: Cardinal): Boolean;
+  external 'TerminateProcess@kernel32.dll stdcall';
+function GetExitCodeProcess(hProcess: Cardinal; var ExitCode: Cardinal): Boolean;
+  external 'GetExitCodeProcess@kernel32.dll stdcall';
+function CloseHandle(hObject: Cardinal): Boolean;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+// RunBounded runs a program hidden and waits at most TimeoutMs for it. A program that is still
+// running then is killed (a hung old "daemon stop" or old uninstaller must not hang Setup) and
+// the result is False. Setup is a 32-bit program, so the record above has the 32-bit layout.
+function RunBounded(FileName, Params: string; TimeoutMs: Cardinal): Boolean;
+var
+  Info: TShellExecInfo;
+  ExitValue: Cardinal;
+begin
+  Result := False;
+  Info.cbSize := 60;
+  Info.fMask := $440;   // SEE_MASK_NOCLOSEPROCESS or SEE_MASK_FLAG_NO_UI
+  Info.Wnd := 0;
+  Info.lpVerb := '';
+  Info.lpFile := FileName;
+  Info.lpParameters := Params;
+  Info.lpDirectory := '';
+  Info.nShow := SW_HIDE;
+  Info.hInstApp := 0;
+  Info.lpIDList := 0;
+  Info.lpClass := '';
+  Info.hkeyClass := 0;
+  Info.dwHotKey := 0;
+  Info.hIconOrMonitor := 0;
+  Info.hProcess := 0;
+  if (not ShellExecuteExW(Info)) or (Info.hProcess = 0) then
+  begin
+    Log('could not run ' + FileName + ' ' + Params);
+    exit;
+  end;
+  if WaitForSingleObject(Info.hProcess, TimeoutMs) = 0 then
+  begin
+    ExitValue := 0;
+    GetExitCodeProcess(Info.hProcess, ExitValue);
+    Log(FileName + ' ' + Params + ' exited with ' + IntToStr(ExitValue));
+    Result := True;
   end
   else
   begin
-    if RemoveEntry(Cur, App) then Changed := True;
-    if RemoveEntry(Cur, App + '\smolvm') then Changed := True;
+    Log(FileName + ' ' + Params + ' did not finish in ' + IntToStr(TimeoutMs div 1000) + ' s, killed');
+    TerminateProcess(Info.hProcess, 1);
   end;
-  if not Changed then
-    exit;
-  if (Cur = '') and (WasAbsent = 1) then
-    RegDeleteValue(HKEY_CURRENT_USER, EnvKey, 'Path')
-  else
-    SetPathRaw(Cur, ValueType);
-  RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix');
-  RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent');
-  Log('PATH: removed the entries of ' + App);
+  CloseHandle(Info.hProcess);
 end;
+
 function SkillAddedByInstaller: Boolean;
 var
   Value: Cardinal;
@@ -294,14 +410,22 @@ end;
 procedure RetireOldInstall(OldDir: string);
 var
   OldExe, Unins: string;
-  Code, I: Integer;
+  I: Integer;
+  SkillFlag: Boolean;
   Found: TFindRec;
 begin
   Log('retiring the earlier install in ' + OldDir);
   OldExe := OldDir + '\adf.exe';
   if FileExists(OldExe) then
-    Exec(OldExe, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    RunBounded(OldExe, 'daemon stop', 30000);
   RemoveInstallerPath(OldDir);
+  // An empty PATH record makes the old uninstaller (which runs next) leave PATH alone.
+  RegWriteStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', '');
+  // The old uninstaller would remove the skill the installer added and delete this whole key.
+  // The skill is the user's to keep across an upgrade: hide the flag from it, restore it after.
+  SkillFlag := SkillAddedByInstaller;
+  if SkillFlag then
+    RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'SkillInstalled');
   Unins := '';
   if FindFirst(OldDir + '\unins*.exe', Found) then
   begin
@@ -313,7 +437,7 @@ begin
   end;
   if Unins <> '' then
   begin
-    Exec(Unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    RunBounded(Unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', 60000);
     // The uninstaller finishes from a copy of itself, a moment after it returns.
     for I := 1 to 150 do
     begin
@@ -321,20 +445,29 @@ begin
         break;
       Sleep(200);
     end;
+    // Its last step deletes the installer's registry key; wait for that, so it cannot land
+    // after the new install has written its own record.
+    for I := 1 to 150 do
+    begin
+      if not RegKeyExists(HKEY_CURRENT_USER, FlagKey) then
+        break;
+      Sleep(200);
+    end;
   end
   else
     Log('no uninstaller in ' + OldDir + ', its files are left as they are');
+  if SkillFlag then
+    RegWriteDWordValue(HKEY_CURRENT_USER, FlagKey, 'SkillInstalled', 1);
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   Exe, OldDir: string;
-  Code: Integer;
 begin
   // An older adf may have a daemon running from the folder being replaced.
   Exe := ExpandConstant('{app}\adf.exe');
   if FileExists(Exe) then
-    Exec(Exe, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    RunBounded(Exe, 'daemon stop', 30000);
   OldDir := '';
   if RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'InstallDir', OldDir) and (OldDir <> '') and
      (not SameText(RemoveBackslash(OldDir), ExpandConstant('{app}'))) then
