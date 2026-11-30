@@ -37,6 +37,9 @@ type ServerOptions struct {
 	Subscribe func(buffer int) (<-chan activity.Event, func())
 	// ActivityPath serves past events for GET /v1/events.
 	ActivityPath string
+	// IdempotencyDir is where the journal of started POST keys is kept (the daemon's state
+	// directory); empty keeps them in memory only.
+	IdempotencyDir string
 	// Stream pushes JPEG frames of a desktop to fn until ctx ends; nil makes the stream
 	// endpoint poll screenshots instead.
 	Stream func(ctx context.Context, desktop string, fps, quality int, fn func(jpeg []byte) error) error
@@ -98,7 +101,7 @@ func (s *Server) Handler() http.Handler {
 	s.browserRoutes(mux)
 	s.egressRoutes(mux)
 	s.recordingRoutes(mux)
-	authed := httpauth.RequireToken(s.opts.Token, idempotent(withSource(mux)))
+	authed := httpauth.RequireToken(s.opts.Token, idempotentIn(withSource(mux), s.opts.IdempotencyDir))
 	outer := http.NewServeMux()
 	outer.Handle("/", authed)
 	// The DevTools proxy checks the token itself: it also takes it from the URL.

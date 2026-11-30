@@ -120,6 +120,7 @@ const (
 	KindNoRecording   = "no_recording"
 	KindNoAgent       = "no_agent"
 	KindBrowser       = "browser"
+	KindReplayUnknown = "replay_unknown"
 )
 
 // WireError is an error response.

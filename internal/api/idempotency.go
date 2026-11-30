@@ -12,6 +12,13 @@ import (
 // repeated key with the first response instead of running the request again. Without it, a
 // connection cut after the daemon had started a command (exec, create, fork) would make the
 // retry run it a second time.
+//
+// The daemon keeps a journal of the keys it started (idempotency.log in its state directory,
+// see idemjournal.go; only a hash of method, path and key, and responses up to 64 KB), so a
+// daemon that replaces a dead or restarted one still knows. A repeat of a request the old
+// daemon finished within two minutes gets that response; a repeat of one it had started but
+// not answered is refused with 409 and "Idempotent-Replay: unknown", because the request may
+// have run and running it again could do it twice.
 const IdempotencyHeader = "Idempotency-Key"
 
 const (
@@ -28,6 +35,10 @@ type idemEntry struct {
 	header  http.Header
 	body    []byte
 	expires time.Time
+	// unknown: an earlier daemon started this request and left no response to replay.
+	unknown bool
+	// startedExp is when the journal forgets that the request was started.
+	startedExp time.Time
 }
 
 // idemStore remembers recent responses of POST requests by key, route and method.
@@ -92,30 +103,49 @@ func (r *recorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
 // (while the first is still running, or within idemTTL after it finished) gets the first
 // response. A first attempt that failed to produce a complete response (panic, cut off,
 // too large to keep) is forgotten, and the repeat runs normally.
-func idempotent(h http.Handler) http.Handler {
+func idempotent(h http.Handler) http.Handler { return idempotentIn(h, "") }
+
+// idempotentIn is idempotent with its memory backed by a journal in dir ("" keeps it in memory).
+func idempotentIn(h http.Handler, dir string) http.Handler {
 	st := &idemStore{entries: map[string]*idemEntry{}}
+	jr, seeded := openIdemJournal(dir, time.Now())
+	for id, e := range seeded {
+		st.entries[id] = e
+		st.bytes += len(e.body)
+	}
+	snapshot := func() []jrec {
+		st.mu.Lock()
+		defer st.mu.Unlock()
+		return recordsOf(st.entries)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get(IdempotencyHeader)
 		if r.Method != http.MethodPost || key == "" || len(key) > idemMaxKeyLen {
 			h.ServeHTTP(w, r)
 			return
 		}
-		id := r.Method + " " + r.URL.Path + " " + key
+		id := idemID(r.Method, r.URL.Path, key)
 		for {
 			st.mu.Lock()
 			now := time.Now()
 			st.sweepLocked(now)
 			e, found := st.entries[id]
 			if !found {
-				e = &idemEntry{done: make(chan struct{})}
+				e = &idemEntry{done: make(chan struct{}), startedExp: now.Add(idemStartedTTL)}
 				st.entries[id] = e
 				st.mu.Unlock()
+				// Before the handler runs, so a daemon that dies mid-request has left the mark.
+				jr.append(jrec{ID: id, State: "started", Exp: now.Add(idemStartedTTL).Unix()}, snapshot)
 				break
 			}
 			st.mu.Unlock()
 			select {
 			case <-e.done:
 			case <-r.Context().Done():
+				return
+			}
+			if e.unknown {
+				replayUnknown(w)
 				return
 			}
 			if e.ok {
@@ -133,23 +163,37 @@ func idempotent(h http.Handler) http.Handler {
 		e := st.entries[id]
 		st.mu.Unlock()
 		rec := &recorder{ResponseWriter: w}
-		completed := false
+		completed, finished := false, false
 		defer func() {
+			var out *jrec
 			st.mu.Lock()
 			if completed && !rec.over && st.bytes+rec.buf.Len() <= idemMaxTotal {
 				e.ok, e.status, e.body = true, rec.status, append([]byte(nil), rec.buf.Bytes()...)
 				e.header = w.Header().Clone()
 				e.expires = time.Now().Add(idemTTL)
 				st.bytes += len(e.body)
+				if len(e.body) <= idemJournalBody { // a larger one stays "started" in the journal
+					r := recordOf(id, e)
+					out = &r
+				}
 			} else {
 				delete(st.entries, id)
+				if finished && !completed { // the handler returned a failure or nothing: a retry may run again
+					out = &jrec{ID: id, State: "gone", Exp: time.Now().Add(idemStartedTTL).Unix()}
+				}
+				// Otherwise (cancelled, daemon stopping, panic) the journal keeps "started": the
+				// request may have run, and a daemon that replaces this one must not run it again.
 			}
 			st.mu.Unlock()
+			if out != nil {
+				jr.append(*out, snapshot)
+			}
 			close(e.done)
 		}()
 		h.ServeHTTP(rec, r)
 		// A server error or an empty response is not kept: a retry should try again, not replay
 		// a transient failure for two minutes.
 		completed = r.Context().Err() == nil && rec.status != 0 && rec.status < 500
+		finished = r.Context().Err() == nil // a cancelled request may have been cut short mid-run
 	})
 }

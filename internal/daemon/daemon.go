@@ -157,7 +157,7 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	apiOpts := api.ServerOptions{
 		Fleet: svc, Token: token, Info: info, Recorder: bus, Touch: bus.Touch, Subscribe: bus.Subscribe,
-		ActivityPath: logPath, Stream: streamer(cfg.Manager, cfg.Pool), Shutdown: cancel,
+		ActivityPath: logPath, IdempotencyDir: cfg.Dir, Stream: streamer(cfg.Manager, cfg.Pool), Shutdown: cancel,
 		Agents: func() any {
 			if cfg.Pool == nil {
 				return []agentclient.Status{}
