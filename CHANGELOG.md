@@ -14,6 +14,14 @@ skip.
 
 ### Fixed
 
+- `browser_eval` tidy-ups found by an independent check: a script that never settles (a promise
+  that never resolves) now gives up after 60 seconds saying so, instead of two minutes blamed on
+  the browser, and no longer blocks the tab's other calls for that long; `throw 'text'` and
+  `throw 42` show their value instead of just "Uncaught"; functions, symbols, DOM nodes, NaN,
+  Infinity and BigInts come back as readable strings instead of `{}` or null; the protocol's
+  remote objects are released however the call ends.
+- A desktop's "cannot pause" mark no longer lingers after the desktop is gone and a new one
+  takes its name.
 - `--block-trackers` now also refuses a name whose CNAME chain leads to a listed tracker host
   (CNAME cloaking) on direct connections; results are cached and a failed or slow lookup allows
   the connection. Not covered, and now documented: tracker IP literals, and any connection

@@ -623,11 +623,24 @@ func evalParams(expression string, repl bool) map[string]any {
 // script awaits at its top level.
 func (s *session) eval(ctx context.Context, p *page, expression string, out any) error {
 	err := s.evalOnce(ctx, p, expression, true, out)
-	if err != nil && !strings.HasPrefix(err.Error(), "script error") && (strings.Contains(err.Error(), "replMode") || strings.Contains(err.Error(), "Invalid parameters")) {
+	if replRejected(err) {
 		return s.evalPlain(ctx, p, expression, out)
 	}
 	return err
 }
+
+// replRejected reports whether err is the browser refusing the replMode parameter, as an old
+// Chromium does, rather than anything the script did. Script errors never count.
+func replRejected(err error) bool {
+	if err == nil || strings.HasPrefix(err.Error(), "script error") {
+		return false
+	}
+	return strings.Contains(err.Error(), "replMode") || strings.Contains(err.Error(), "Invalid parameters")
+}
+
+// evalTimeout bounds a script that has no deadline of its own: a promise that never settles
+// would otherwise hold the tab for the protocol's two minutes and be blamed on the browser.
+var evalTimeout = 60 * time.Second
 
 func (s *session) evalPlain(ctx context.Context, p *page, expression string, out any) error {
 	err := s.evalOnce(ctx, p, expression, false, out)
@@ -644,15 +657,17 @@ func (s *session) evalPlain(ctx context.Context, p *page, expression string, out
 
 type evalResult struct {
 	Result struct {
-		Type     string          `json:"type"`
-		Subtype  string          `json:"subtype"`
-		Value    json.RawMessage `json:"value"`
-		ObjectID string          `json:"objectId"`
+		Type                string          `json:"type"`
+		Subtype             string          `json:"subtype"`
+		Value               json.RawMessage `json:"value"`
+		UnserializableValue string          `json:"unserializableValue"` // NaN, Infinity, 10n
+		ObjectID            string          `json:"objectId"`
 	} `json:"result"`
 	ExceptionDetails *struct {
 		Text      string `json:"text"`
 		Exception *struct {
-			Description string `json:"description"`
+			Description string          `json:"description"`
+			Value       json.RawMessage `json:"value"` // a thrown string, number or null
 		} `json:"exception"`
 	} `json:"exceptionDetails"`
 }
@@ -665,12 +680,47 @@ func (r *evalResult) err() error {
 	msg := d.Text
 	if d.Exception != nil && d.Exception.Description != "" {
 		msg = d.Exception.Description
+	} else if d.Exception != nil && len(d.Exception.Value) > 0 {
+		// throw 'text' and throw 42 have a value but no description.
+		var str string
+		if json.Unmarshal(d.Exception.Value, &str) == nil {
+			msg = msg + ": " + str
+		} else {
+			msg = msg + ": " + string(d.Exception.Value)
+		}
 	}
 	return fmt.Errorf("script error: %s", firstLine(msg))
 }
 
-func (s *session) evalOnce(ctx context.Context, p *page, expression string, repl bool, out any) error {
+// plainValueFn turns what a script returned into JSON that says something: functions, symbols
+// and DOM nodes become short strings instead of {}.
+const plainValueFn = `function() { 'use strict'; var v = this, t = typeof v;
+  if (t === 'function' || t === 'symbol' || t === 'bigint') return String(v);
+  if (typeof Node === 'function' && v instanceof Node) return '<' + String(v.nodeName).toLowerCase() + '>';
+  return v }`
+
+func (s *session) evalOnce(ctx context.Context, p *page, expression string, repl bool, out any) (err error) {
+	parent := ctx
+	if _, ok := ctx.Deadline(); !ok {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, evalTimeout)
+		defer cancel()
+	}
+	defer func() {
+		// The script's own limit ran out while the caller was still waiting.
+		if err != nil && ctx.Err() != nil && parent.Err() == nil {
+			err = fmt.Errorf("the script did not finish within %s (a promise that never settles?)", evalTimeout)
+		}
+	}()
 	sid := s.sessionOf(p)
+	if repl {
+		// Free the remote objects (results, promises, exceptions) however this ends.
+		defer func() {
+			rctx, cancel := context.WithTimeout(context.WithoutCancel(parent), 5*time.Second)
+			defer cancel()
+			_ = s.conn.Call(rctx, sid, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "adf-eval"}, nil)
+		}()
+	}
 	var r evalResult
 	if err := s.conn.Call(ctx, sid, "Runtime.evaluate", evalParams(expression, repl), &r); err != nil {
 		return err
@@ -686,7 +736,7 @@ func (s *session) evalOnce(ctx context.Context, p *page, expression string, repl
 			err = s.conn.Call(ctx, sid, "Runtime.awaitPromise", map[string]any{"promiseObjectId": id, "returnByValue": true}, &v)
 		} else {
 			err = s.conn.Call(ctx, sid, "Runtime.callFunctionOn", map[string]any{
-				"objectId": id, "functionDeclaration": "function() { return this }", "returnByValue": true}, &v)
+				"objectId": id, "functionDeclaration": plainValueFn, "returnByValue": true}, &v)
 		}
 		if err != nil {
 			return err
@@ -695,10 +745,14 @@ func (s *session) evalOnce(ctx context.Context, p *page, expression string, repl
 			return err
 		}
 		r = v
-		_ = s.conn.Call(ctx, sid, "Runtime.releaseObjectGroup", map[string]any{"objectGroup": "adf-eval"}, nil)
 	}
 	if out == nil {
 		return nil
+	}
+	if u := r.Result.UnserializableValue; u != "" {
+		// NaN, Infinity and BigInts have no JSON form: say what they are.
+		q, _ := json.Marshal(u)
+		r.Result.Value = q
 	}
 	if r.Result.Type == "undefined" || len(r.Result.Value) == 0 {
 		r.Result.Value = json.RawMessage("null")

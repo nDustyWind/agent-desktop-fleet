@@ -670,7 +670,27 @@ func (m *Manager) List(ctx context.Context) ([]Desktop, error) {
 			Forkable: mc.Labels[LabelForkable] == "1", NoPause: m.pauseBadFor(mc.Name)})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	// A pause limit remembered for a desktop that no longer exists (deleted while a pause was
+	// in flight, or outside adf) must not stick to a new desktop that reuses the name.
+	m.prunePauseLimits(ms)
 	return out, nil
+}
+
+func (m *Manager) prunePauseLimits(live []smolvm.Machine) {
+	m.pauseMu.Lock()
+	defer m.pauseMu.Unlock()
+	if len(m.pauseBad) == 0 {
+		return
+	}
+	have := make(map[string]bool, len(live))
+	for _, mc := range live {
+		have[mc.Name] = true
+	}
+	for name := range m.pauseBad {
+		if !have[name] {
+			delete(m.pauseBad, name)
+		}
+	}
 }
 
 func (m *Manager) mustFind(ctx context.Context, name string) (*smolvm.Machine, error) {

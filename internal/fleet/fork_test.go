@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -301,9 +302,62 @@ func TestDesktopActionsReachTheContinuationAfterAFork(t *testing.T) {
 	}
 }
 
-// A fork must never overlap a template restart: the restart stops the template, and a
-// branch running at that moment would see it half booted.
+// overlapRT holds each branch in flight for a moment and counts a template Stop that arrives
+// meanwhile: the restart stops the template, and a branch running then would see it half booted.
+type overlapRT struct {
+	*fleettest.Fake
+	inflight, violations int32
+	started              chan struct{}
+}
+
+func (o *overlapRT) Branch(ctx context.Context, bo smolvm.BranchOpts) error {
+	atomic.AddInt32(&o.inflight, 1)
+	defer atomic.AddInt32(&o.inflight, -1)
+	select {
+	case o.started <- struct{}{}:
+	default:
+	}
+	time.Sleep(30 * time.Millisecond)
+	return o.Fake.Branch(ctx, bo)
+}
+
+func (o *overlapRT) Stop(ctx context.Context, name string) error {
+	if name == TemplateName && atomic.LoadInt32(&o.inflight) > 0 {
+		atomic.AddInt32(&o.violations, 1)
+	}
+	return o.Fake.Stop(ctx, name)
+}
+
+// A fork must never overlap a template restart. Without the shared lock in branchShared the
+// restart's Stop lands while the fork's branch is in flight and this test fails.
 func TestForkDoesNotOverlapTemplateRestart(t *testing.T) {
+	ctx := context.Background()
+	f := fleettest.New()
+	warmTemplate(f)
+	rt := &overlapRT{Fake: f, started: make(chan struct{}, 1)}
+	m := forkManager(f, false)
+	m.RT = rt
+	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
+		t.Fatal(err)
+	}
+	<-rt.started // drain the signal from the create
+	errs := make(chan error, 2)
+	go func() { _, err := m.Fork(ctx, "a", "b"); errs <- err }()
+	<-rt.started // the fork's branch is now in flight
+	go func() { errs <- m.restartTemplateAfter(ctx, m.currentTemplateGen()) }()
+	for i := 0; i < 2; i++ {
+		if err := <-errs; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v := atomic.LoadInt32(&rt.violations); v != 0 {
+		t.Fatalf("template stopped while a branch was in flight (%d times)", v)
+	}
+}
+
+// A pause limit remembered for a desktop that is gone must not stick to a new desktop that
+// takes the same name; List forgets limits of machines that no longer exist.
+func TestListPrunesPauseLimitsOfGoneDesktops(t *testing.T) {
 	ctx := context.Background()
 	rt := fleettest.New()
 	warmTemplate(rt)
@@ -311,23 +365,17 @@ func TestForkDoesNotOverlapTemplateRestart(t *testing.T) {
 	if _, err := m.CreateDesktop(ctx, "a"); err != nil {
 		t.Fatal(err)
 	}
-	rt.BranchDelay = 10 * time.Millisecond
-	rt.BranchErr = func(smolvm.BranchOpts) error {
-		if rt.Machines[TemplateName].State != "running" {
-			return errors.New("branched while the template was restarting")
-		}
-		return nil
+	layers := errors.New("does not support host-backed image layers")
+	m.learnPauseLimit("adf-a", layers)
+	m.learnPauseLimit("adf-gone", layers)
+	ds, err := m.List(ctx)
+	if err != nil {
+		t.Fatal(err)
 	}
-	errs := make(chan error, 6)
-	for _, n := range []string{"b", "c", "d"} {
-		go func() { _, err := m.Fork(ctx, "a", n); errs <- err }()
+	if len(ds) != 1 || !ds[0].NoPause {
+		t.Fatalf("desktop a should still be marked: %+v", ds)
 	}
-	for i := 0; i < 3; i++ {
-		go func() { errs <- m.restartTemplateAfter(ctx, m.currentTemplateGen()) }()
-	}
-	for i := 0; i < 6; i++ {
-		if err := <-errs; err != nil {
-			t.Fatal(err)
-		}
+	if m.pauseBadFor("adf-gone") {
+		t.Fatal("the limit of a desktop that no longer exists was kept")
 	}
 }
