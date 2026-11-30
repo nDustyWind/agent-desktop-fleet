@@ -12,6 +12,8 @@ skip.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
 ### Added
 
 - `adf egress set --cname-check=local|doh` (`cname_check` in the MCP tool and rules) extends the
@@ -263,6 +265,7 @@ Released upstream as
 [CodeGeek04/agent-desktop-fleet v0.1.2](https://github.com/CodeGeek04/agent-desktop-fleet/releases/tag/v0.1.2),
 with 0.1.1 and 0.1.0 before it.
 
-[Unreleased]: https://github.com/nDustyWind/agent-desktop-fleet/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/nDustyWind/agent-desktop-fleet/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/nDustyWind/agent-desktop-fleet/releases/tag/v0.3.0
 [0.2.0]: https://github.com/nDustyWind/agent-desktop-fleet/releases/tag/v0.2.0
 [0.1.2]: https://github.com/CodeGeek04/agent-desktop-fleet/releases/tag/v0.1.2
