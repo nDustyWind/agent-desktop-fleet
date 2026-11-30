@@ -14,6 +14,14 @@ skip.
 
 ### Fixed
 
+- A request the old daemon had already started (`run_command`, create, fork, delete) could run a
+  second time when the client retried it on a replacement daemon (crash, restart, `adf console
+  --new-token`), because the idempotency keys lived in memory. The daemon now journals them in
+  `idempotency.log` in its folder (user-only; hashed keys, responses up to 64 KB, 2 minutes for
+  answers and 10 for started requests). A retry finds a finished answer and gets it, or, for a
+  request that was started and never answered, HTTP 409 `replay_unknown` ("this request was
+  started by a previous adf daemon and may have run; check its effect instead of repeating it")
+  with `Idempotent-Replay: unknown`, which `adf exec` and the MCP `run_command` print as is.
 - The release workflow's `publish` job would have written a Homebrew formula with empty checksums
   (it read `dist/checksums.txt`, which only exists on the build runner) and pushed it to main
   after the release was public. It now downloads the published checksums, `render-formula.sh`
@@ -76,8 +84,7 @@ skip.
   cannot overlap it.
 - A client that retried a POST after a reset connection could run `run_command`, create or fork
   twice. Every POST now carries an `Idempotency-Key` that the daemon honours for two minutes: a
-  repeat gets the first response instead of running again. A daemon that was replaced forgets
-  keys, so a command it had started before dying can still run again on the new one.
+  repeat gets the first response instead of running again. A daemon that replaces a dead one now knows the keys too (see Fixed).
 - `adf mcp` started a second daemon (which exited after a 5 s wait) when the real one was only
   slow to answer. A daemon whose process is alive and whose port accepts connections is now
   treated as busy, after probing with backoff, not as gone.

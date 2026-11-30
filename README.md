@@ -383,6 +383,14 @@ your limits.
 - **Access:** the daemon listens on 127.0.0.1 only. Its address and token are in `daemon.json` in
   adf's folder (`%AppData%\adf` on Windows), readable only by you.
 - **Logs:** a daemon started in the background logs to `daemon.log` in the same folder.
+- **Retries are safe, even across a restart:** every POST carries an idempotency key, so a retry
+  after a cut connection does not run a command twice. The daemon journals the keys it started
+  (hashed, with responses up to 64 KB) in `idempotency.log` in the same folder, readable only by
+  you. If a daemon dies or is replaced (a crash, `adf console --new-token`) after starting a
+  request, a retry on the new one returns a finished answer from the last 2 minutes, or HTTP 409
+  "this request was started by a previous adf daemon and may have run; check its effect instead
+  of repeating it" for one that had no answer yet (kept for 10 minutes). Check what the command
+  did (for example a file it creates) before running it again.
 - **smolvm:** the daemon runs `smolvm serve` and drives smolvm through its HTTP API, so lists and
   commands take a few milliseconds instead of about 70 ms for a CLI process each. Only adf can
   reach it (mutual TLS on loopback). If it is not available, adf uses the CLI.

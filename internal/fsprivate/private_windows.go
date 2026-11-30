@@ -1,13 +1,14 @@
 //go:build windows
 
-package daemon
+// Package fsprivate limits a file to the current user.
+package fsprivate
 
 import "golang.org/x/sys/windows"
 
-// makePrivate replaces the file's access list with one entry that gives the current user full
+// Make replaces the file's access list with one entry that gives the current user full
 // control and drops inherited entries. os.WriteFile's 0600 means nothing on Windows, where a
 // file inherits whatever its folder grants (often other local users and groups too).
-func makePrivate(path string) error {
+func Make(path string) error {
 	user, err := windows.GetCurrentProcessToken().GetTokenUser()
 	if err != nil {
 		return err
