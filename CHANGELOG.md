@@ -31,6 +31,12 @@ skip.
   snapshot and extract routes are no longer journaled (they still replay from memory), a failed
   compaction is retried only after the file has doubled and is logged once, and a request that
   left memory without an answer keeps a bare "started" mark through compactions until it expires.
+- Windows installer follow-ups: uninstalling no longer removes PATH entries the user already had
+  (when the install directory and `smolvm` were both on PATH before, the install records that it
+  added nothing, and only entries it recorded are ever removed; the by-name removal remains only
+  for installs by an older installer that left no record). Installing over an install in a
+  different folder keeps the skill the installer added, and the old `daemon stop` and old
+  uninstaller it runs are now time-limited (30 and 60 seconds) instead of able to hang Setup.
 - Release dry runs: the two artifact uploads overwrite an earlier attempt, so re-running all jobs
   of the same dry run no longer fails on the artifact name. `scripts/build-release.sh` uses one
   hash tool and stops if it fails, instead of silently falling back to another.

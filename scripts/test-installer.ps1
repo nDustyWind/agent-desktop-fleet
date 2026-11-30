@@ -165,8 +165,8 @@ Check (SamePath (GetRawPath) $rawBefore) 'the user PATH is exactly as before the
 # PATH scenarios. Each one sets the user PATH to a known raw state, installs and uninstalls with
 # the skill and template tasks off, and compares the raw PATH (string and type) afterwards. The
 # saved original is restored in a finally, whatever happens.
-function Install([string] $to) {
-    $p = Start-Process $Installer -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=`"!skill,!init`"", "/DIR=`"$to`"", "/LOG=`"$log`""
+function Install([string] $to, [string] $tasks = '!skill,!init') {
+    $p = Start-Process $Installer -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=`"$tasks`"", "/DIR=`"$to`"", "/LOG=`"$log`""
     if ($p.ExitCode -ne 0) { throw "installer test failed: installer exits 0 into $to (got $($p.ExitCode))" }
 }
 function Uninstall([string] $from) {
@@ -177,17 +177,63 @@ function Uninstall([string] $from) {
     for ($i = 0; $i -lt 100 -and (Test-Path (Join-Path $from 'adf.exe')); $i++) { Start-Sleep -Milliseconds 200 }
 }
 function Entries { (GetRawPath).Value -split ';' }
-function RunPathScenario([string] $name, $start, [string] $mode) {
+# An upgrade into a different directory must keep the skill state: a skill the installer added
+# stays in place and stays remembered (the old uninstaller must not take it away or forget it),
+# even when the new install has the skill task off; the final uninstall then removes it.
+function RunSkillUpgradeScenario {
+    $name = 'upgrade into a different directory keeps the skill'
     $dir1 = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-a-" + [Guid]::NewGuid())
     $dir2 = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-b-" + [Guid]::NewGuid())
     $fake = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-home-" + [Guid]::NewGuid())
     New-Item -ItemType Directory -Force $fake | Out-Null
     $savedProfile = $env:USERPROFILE; $savedClaude = $env:CLAUDE_CONFIG_DIR
     $env:USERPROFILE = $fake; $env:CLAUDE_CONFIG_DIR = Join-Path $fake 'claude'
+    $skill = Join-Path $fake 'claude\skills\adf-desktops\SKILL.md'
     try {
-        SetRawPath $start
-        Check (SamePath (GetRawPath) $start) "$name`: starting PATH is $(Show $start)"
+        New-Item -ItemType Directory -Force (Join-Path $fake 'claude\skills') | Out-Null   # adf adds skills to agents whose folder exists
+        Install $dir1 'skill,!init'
+        Check ((Test-Path $skill) -and (Get-ItemProperty $flagKey).SkillInstalled -eq 1) "$name`: the first install added and remembered the skill"
+        Install $dir2 '!skill,!init'
+        Check (-not (Test-Path (Join-Path $dir1 'adf.exe'))) "$name`: the old directory is retired"
+        Check (Test-Path $skill) "$name`: the skill is still in place after the upgrade"
+        Check ((Get-ItemProperty $flagKey -ErrorAction SilentlyContinue).SkillInstalled -eq 1) "$name`: the skill is still remembered as the installer's"
+        Uninstall $dir2
+        Check (-not (Test-Path $skill)) "$name`: uninstalling then removes the skill"
+        Check (-not (Test-Path $flagKey)) "$name`: the installer record is gone after uninstall"
+    } finally {
+        foreach ($d in $dir1, $dir2) {
+            $left = if (Test-Path $d) { Get-ChildItem $d -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            if ($left) { Start-Process $left.FullName -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" | Out-Null; Start-Sleep -Seconds 2 }
+            if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+        }
+        Remove-Item -Recurse -Force $fake -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $flagKey -ErrorAction SilentlyContinue
+        $env:USERPROFILE = $savedProfile
+        if ($null -eq $savedClaude) { Remove-Item env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue } else { $env:CLAUDE_CONFIG_DIR = $savedClaude }
+        SetRawPath $rawBefore
+    }
+}
+function RunPathScenario([string] $name, $start, [string] $mode, $expect = $null) {
+    $dir1 = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-a-" + [Guid]::NewGuid())
+    $dir2 = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-b-" + [Guid]::NewGuid())
+    # {d} in a PATH value stands for the install directory.
+    if ($start.Exists) { $start = @{ Exists = $true; Kind = $start.Kind; Value = $start.Value.Replace('{d}', $dir1) } }
+    if ($null -eq $expect) { $expect = $start }
+    elseif ($expect.Exists) { $expect = @{ Exists = $true; Kind = $expect.Kind; Value = $expect.Value.Replace('{d}', $dir1) } }
+    $fake = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-home-" + [Guid]::NewGuid())
+    New-Item -ItemType Directory -Force $fake | Out-Null
+    $savedProfile = $env:USERPROFILE; $savedClaude = $env:CLAUDE_CONFIG_DIR
+    $env:USERPROFILE = $fake; $env:CLAUDE_CONFIG_DIR = Join-Path $fake 'claude'
+    try {
+        SetRawPath $(if ($mode -eq 'legacy') { @{ Exists = $true; Kind = $start.Kind; Value = 'C:\Windows' } } else { $start })
+        Check (SamePath (GetRawPath) $(if ($mode -eq 'legacy') { @{ Exists = $true; Kind = $start.Kind; Value = 'C:\Windows' } } else { $start })) "$name`: starting PATH is $(Show $start)"
         Install $dir1
+        if ($mode -eq 'legacy') {
+            # What an installer from before the PATH record leaves: the entries in the middle of
+            # PATH and no PathSuffix/PathWasAbsent/InstallDir values.
+            SetRawPath $start
+            foreach ($n in 'PathSuffix', 'PathWasAbsent', 'InstallDir') { Remove-ItemProperty $flagKey -Name $n -ErrorAction SilentlyContinue }
+        }
         $after = GetRawPath
         Check ((Entries) -contains $dir1 -and (Entries) -contains (Join-Path $dir1 'smolvm')) "$name`: both entries are on PATH after install"
         Check ($after.Kind -ceq $(if ($start.Exists) { $start.Kind } else { 'ExpandString' })) "$name`: the PATH type is kept by install ($($after.Kind))"
@@ -207,7 +253,7 @@ function RunPathScenario([string] $name, $start, [string] $mode) {
             }
         }
         Uninstall $live
-        Check (SamePath (GetRawPath) $start) "$name`: after uninstall the PATH is exactly $(Show $start), got $(Show (GetRawPath))"
+        Check (SamePath (GetRawPath) $expect) "$name`: after uninstall the PATH is exactly $(Show $expect), got $(Show (GetRawPath))"
         Check (-not (Test-Path $flagKey)) "$name`: the installer record is gone after uninstall"
     } finally {
         foreach ($d in $dir1, $dir2) {
@@ -230,6 +276,13 @@ try {
     RunPathScenario 'PATH empty' @{ Exists = $true; Kind = 'String'; Value = '' } 'once'
     RunPathScenario 'upgrade into a different directory' @{ Exists = $true; Kind = 'ExpandString'; Value = '%USERPROFILE%\bin;C:\Windows;' } 'otherdir'
     RunPathScenario 'install twice into the same directory' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;%SystemRoot%' } 'twice'
+    RunPathScenario 'both entries already on PATH' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;{d};{d}\smolvm;C:\Tools' } 'once'
+    RunPathScenario 'only the directory already on PATH' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;{d};C:\Tools' } 'once'
+    RunPathScenario 'only smolvm already on PATH' @{ Exists = $true; Kind = 'String'; Value = 'C:\Windows;{d}\smolvm;C:\Tools;' } 'once'
+    RunPathScenario 'both entries already on PATH, installed twice' @{ Exists = $true; Kind = 'ExpandString'; Value = '{d};{d}\smolvm' } 'twice'
+    # An install by an older installer left no record: uninstalling removes the entries by name.
+    RunPathScenario 'install without a record (older installer)' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;{d};{d}\smolvm;C:\Tools' } 'legacy' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;C:\Tools' }
+    RunSkillUpgradeScenario
 } finally {
     SetRawPath $rawBefore
 }
