@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"net/netip"
+	"net/url"
 	"sort"
 	"strings"
 )
@@ -16,6 +17,13 @@ const (
 	RotateSticky = "sticky"
 	// RotateRoundRobin uses the next proxy for every connection.
 	RotateRoundRobin = "round-robin"
+)
+
+// Values of Rules.CNAMECheck.
+const (
+	CNAMEOff     = "off"
+	CNAMELocal   = "local"
+	CNAMEDoHMode = "doh"
 )
 
 // Rules decide where one desktop's connections go. The zero value sends everything direct.
@@ -42,6 +50,19 @@ type Rules struct {
 	// measurement hosts (trackers.txt). Heavy news and video pages load a fraction of the
 	// scripts, so they are faster and far less likely to exhaust a desktop's memory.
 	BlockTrackers bool `json:"block_trackers,omitempty"`
+	// CNAMECheck, with BlockTrackers, also follows the CNAME chain of names requested THROUGH
+	// an upstream proxy (direct connections are always checked). "" or "off" (default) does
+	// not, because adf does not resolve names there and doing so would tell a resolver the
+	// names. "local" asks this computer's resolver, which therefore sees every host name.
+	// "doh" asks a DNS-over-HTTPS server (CNAMEDoH) through the same upstream proxy the
+	// connection will use, so the local resolver never sees the name.
+	CNAMECheck string `json:"cname_check,omitempty"`
+	// CNAMEDoH is the DoH endpoint (an https URL speaking the JSON API, application/dns-json)
+	// that CNAMECheck "doh" asks. Empty uses $ADF_CNAME_DOH_URL, else DefaultDoHURL.
+	CNAMEDoH string `json:"cname_doh,omitempty"`
+	// BlockIPLiterals refuses connections to a bare IP address (v4 or v6) as destination,
+	// unless an Allow entry (an IP or CIDR range) matches it. For locked-down tasks.
+	BlockIPLiterals bool `json:"block_ip_literals,omitempty"`
 	// Strict lets nothing leave the desktop except through adf: the runtime limits the
 	// desktop's own network to its loopback, where the local proxy listens.
 	Strict bool `json:"strict,omitempty"`
@@ -76,6 +97,29 @@ func (r Rules) Normalize() (Rules, error) {
 			if out.Routes[name], err = normProxies(ps); err != nil {
 				return Rules{}, err
 			}
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(r.CNAMECheck)) {
+	case "", CNAMEOff:
+		out.CNAMECheck = ""
+	case CNAMELocal:
+		out.CNAMECheck = CNAMELocal
+	case CNAMEDoHMode:
+		out.CNAMECheck = CNAMEDoHMode
+	default:
+		return Rules{}, fmt.Errorf("%w: cname_check %q (want off, %s or %s)", ErrBadRules, r.CNAMECheck, CNAMELocal, CNAMEDoHMode)
+	}
+	if out.CNAMECheck != "" && !r.BlockTrackers {
+		return Rules{}, fmt.Errorf("%w: cname_check needs block_trackers", ErrBadRules)
+	}
+	out.CNAMEDoH = strings.TrimSpace(r.CNAMEDoH)
+	if out.CNAMEDoH != "" {
+		if out.CNAMECheck != CNAMEDoHMode {
+			return Rules{}, fmt.Errorf("%w: cname_doh only applies with cname_check=%s", ErrBadRules, CNAMEDoHMode)
+		}
+		u, err := url.Parse(out.CNAMEDoH)
+		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil {
+			return Rules{}, fmt.Errorf("%w: cname_doh must be an https URL without a login", ErrBadRules)
 		}
 	}
 	if out.Allow, err = normPatterns(r.Allow); err != nil {
@@ -151,6 +195,12 @@ func (r Rules) Summary() string {
 	}
 	if r.BlockTrackers {
 		parts = append(parts, "blocks ads and trackers")
+	}
+	if r.CNAMECheck != "" {
+		parts = append(parts, "cname check "+r.CNAMECheck)
+	}
+	if r.BlockIPLiterals {
+		parts = append(parts, "blocks bare IP addresses")
 	}
 	if r.Strict {
 		parts = append(parts, "strict")

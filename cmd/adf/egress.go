@@ -28,6 +28,9 @@ type egressFlags struct {
 	strict        bool
 	blockPrivate  bool
 	blockTrackers bool
+	cnameCheck    string
+	cnameDoH      string
+	blockIPLits   bool
 }
 
 func (f *egressFlags) register(fs *pflag.FlagSet) {
@@ -40,11 +43,14 @@ func (f *egressFlags) register(fs *pflag.FlagSet) {
 	fs.BoolVar(&f.strict, "strict", false, "let nothing leave the desktop except through adf (may restart it once)")
 	fs.BoolVar(&f.blockPrivate, "block-private", false, "refuse direct connections to private networks")
 	fs.BoolVar(&f.blockTrackers, "block-trackers", false, "refuse known ad, tracking and audience-measurement hosts (pages load faster and use far less memory)")
+	fs.StringVar(&f.cnameCheck, "cname-check", "", "with --block-trackers, also check CNAME aliases of names reached through an upstream proxy: local (asks your computer's DNS, which then sees the names) or doh (asks a DNS-over-HTTPS server through the proxy; the local DNS never sees them)")
+	fs.StringVar(&f.cnameDoH, "cname-doh", "", "DoH JSON endpoint for --cname-check=doh (default $ADF_CNAME_DOH_URL, else "+egress.DefaultDoHURL+")")
+	fs.BoolVar(&f.blockIPLits, "block-ip-literals", false, "refuse connections to bare IP addresses unless --allow matches them (for locked-down tasks)")
 }
 
 // given reports whether any egress flag was set.
 func (f *egressFlags) given(fs *pflag.FlagSet) bool {
-	for _, n := range []string{"proxy", "proxies-file", "rotate", "allow", "deny", "route", "strict", "block-private", "block-trackers"} {
+	for _, n := range []string{"proxy", "proxies-file", "rotate", "allow", "deny", "route", "strict", "block-private", "block-trackers", "cname-check", "cname-doh", "block-ip-literals"} {
 		if fs.Changed(n) {
 			return true
 		}
@@ -54,7 +60,8 @@ func (f *egressFlags) given(fs *pflag.FlagSet) bool {
 
 func (f *egressFlags) rules(stdin io.Reader) (egress.Rules, error) {
 	r := egress.Rules{Proxies: append([]string(nil), f.proxies...), Rotate: f.rotate, Allow: f.allow, Deny: f.deny,
-		Strict: f.strict, BlockPrivate: f.blockPrivate, BlockTrackers: f.blockTrackers}
+		Strict: f.strict, BlockPrivate: f.blockPrivate, BlockTrackers: f.blockTrackers,
+		CNAMECheck: f.cnameCheck, CNAMEDoH: f.cnameDoH, BlockIPLiterals: f.blockIPLits}
 	if f.proxiesFile != "" {
 		var in io.Reader = stdin
 		if f.proxiesFile != "-" {

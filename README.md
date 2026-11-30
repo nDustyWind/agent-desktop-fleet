@@ -351,17 +351,31 @@ How it works:
   ([`internal/egress/trackers.txt`](internal/egress/trackers.txt)). It leaves CDNs, consent tools,
   captchas and tag managers alone. News and video pages then load a fraction of the scripts: one
   ad-heavy front page went from 1.7 GB to 1.05 GB of a desktop's memory with the same content.
-  Limits: the list matches host names. A tracker requested by IP literal is not blocked (there
-  is no usable list of tracker addresses). For direct connections adf also follows a name's CNAME
+  What is and is not covered: the list matches host names. For direct connections adf also follows a name's CNAME
   chain and refuses a first-party-looking alias of a listed host or of a vendor known for
   cloaking, such as Adobe Analytics (`smetrics.example.com` aliased to `2o7.net` or `omtrdc.net`) or
   Criteo's `dnsdelegation.io` ([`cloaktargets.txt`](internal/egress/cloaktargets.txt); those hosts
   are only refused when reached through an alias, so Adobe Target and similar keep working when a
   site asks for them directly). That lookup is cached, capped at 1.5 s, and a failed lookup
   allows the connection. A resolver that returns only the end of an alias chain, as some
-  non-Windows ones do, cannot reveal an intermediate hop. Through an upstream
-  proxy adf does not resolve the name, so only the requested name is checked and cloaking is
-  not caught.
+  non-Windows ones do, cannot reveal an intermediate hop.
+  Through an upstream proxy adf does not resolve the name by default (that would tell your DNS
+  resolver every name, which defeats a privacy proxy), so only the requested name is checked and
+  cloaking is not caught. Opt in with `--cname-check` (`cname_check`): `local` asks your
+  computer's resolver, so **your local DNS sees every host name** the desktop visits; `doh` sends
+  one DNS-over-HTTPS query per new name to an endpoint, **through the same upstream proxy** the
+  connection will use, so the local resolver never sees it (the endpoint and the proxy do). The
+  endpoint must speak the JSON API (`application/dns-json`). The default is Cloudflare's
+  `https://cloudflare-dns.com/dns-query`; change it with `--cname-doh URL` (`cname_doh`) or
+  `ADF_CNAME_DOH_URL` in the daemon's environment. Only the host name is sent, with no cookies
+  or user agent. Both modes need `--block-trackers`, share the 1.5 s cap, the 10-minute cache and
+  the fail-open rule, and skip names that were already refused. Not covered: a tracker requested
+  by IP literal is not blocked (there is no usable list of tracker addresses); use
+  `--block-ip-literals` (`block_ip_literals`) to refuse every connection to a bare IP address
+  unless an `--allow` IP or range matches it. That is for locked-down tasks: it breaks pages and
+  apps that use IP URLs, such as local dev servers and websockets to an address (loopback and
+  link-local are refused for direct connections anyway; private networks only with
+  `--block-private`).
 - **Saved rules:** rules are kept in adf's data folder and come back when the daemon restarts.
   They are removed with their desktop.
 

@@ -54,7 +54,7 @@ For anything in a web page, the `browser_*` tools are faster and more exact than
 ### Heavy pages
 
 A desktop has little memory, which a page with dozens of ad and tracking scripts (news sites, video pages) can use up, and Chromium then stops answering. adf already runs Chromium lean (no site isolation, capped renderers). To keep a desktop alive:
-- for ad-heavy pages call `egress_set` with `block_trackers: true` before opening them: the same page then uses about a fifth less memory and loads faster, with the same content (consent tools and CDNs are left alone)
+- for ad-heavy pages call `egress_set` with `block_trackers: true` before opening them: the same page then uses about a fifth less memory and loads faster, with the same content (consent tools and CDNs are left alone). Through an upstream proxy, aliases of trackers are only caught with `cname_check: "doh"` (asks DNS-over-HTTPS through the proxy; `"local"` would show the names to the local DNS). `block_ip_literals: true` refuses bare-IP destinations unless `allow` matches: only for locked-down tasks, it breaks IP URLs
 - load one heavy page at a time per desktop, and close its tab or context before the next; use more desktops (one agent each) rather than more tabs
 - these pages never go idle: open them with `wait: "domcontentloaded"` or `"none"` instead of `load` or `networkidle`, then wait for what you need with `browser_eval` (it accepts several statements and top-level `await`, and returns the last value)
 - images below the fold load when scrolled (the pages mark them lazy): to get them, scroll in steps inside one `browser_eval`, for example `for (let y = 0; y < document.documentElement.scrollHeight; y += 600) { scrollBy(0, 600); await new Promise(r => setTimeout(r, 250)) }`

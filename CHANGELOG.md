@@ -12,6 +12,17 @@ skip.
 
 ## [Unreleased]
 
+### Added
+
+- `adf egress set --cname-check=local|doh` (`cname_check` in the MCP tool and rules) extends the
+  `--block-trackers` CNAME-cloaking check to connections through an upstream proxy, opt-in
+  because it needs DNS. `local` uses the computer's resolver (which then sees the names); `doh`
+  asks a DNS-over-HTTPS JSON endpoint through the same upstream proxy, so the local resolver
+  never sees the names. The endpoint is `--cname-doh` / `cname_doh` / `ADF_CNAME_DOH_URL`,
+  default Cloudflare's. Same 1.5 s cap, 10-minute cache and fail-open behaviour as direct.
+- `--block-ip-literals` (`block_ip_literals`) refuses connections to bare IP addresses unless an
+  allow entry matches, for locked-down tasks.
+
 ### Fixed
 
 - A request the old daemon had already started (`run_command`, create, fork, delete) could run a
