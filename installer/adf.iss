@@ -88,56 +88,173 @@ Type: filesandordirs; Name: "{app}\smolvm"
 [Code]
 const
   EnvKey = 'Environment';
+  FlagKey = 'Software\adf-installer';
+  REG_SZ_TYPE = 1;
+  REG_EXPAND_SZ_TYPE = 2;
 
-// PathContains reports whether dir is one of the entries of the user's PATH.
-function PathContains(Dir: string): Boolean;
+function RegOpenKeyExW(hKey: Integer; lpSubKey: String; ulOptions, samDesired: Cardinal; var phkResult: Integer): Longint;
+  external 'RegOpenKeyExW@advapi32.dll stdcall';
+function RegQueryValueExW(hKey: Integer; lpValueName: String; lpReserved: Cardinal; var lpType: Cardinal; lpData: Cardinal; lpcbData: Cardinal): Longint;
+  external 'RegQueryValueExW@advapi32.dll stdcall';
+function RegCloseKey(hKey: Integer): Longint;
+  external 'RegCloseKey@advapi32.dll stdcall';
+
+// GetPathRaw reads the user's PATH as stored (unexpanded %VARS% kept) together with its registry
+// type. It returns False when the value does not exist.
+function GetPathRaw(var Value: string; var ValueType: Cardinal): Boolean;
 var
-  Paths: string;
+  Key: Integer;
 begin
-  if not RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
-    Paths := '';
+  Result := RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Value);
+  ValueType := REG_EXPAND_SZ_TYPE;
+  if Result then
+    if RegOpenKeyExW(HKEY_CURRENT_USER, EnvKey, 0, $20019, Key) = 0 then
+    begin
+      if RegQueryValueExW(Key, 'Path', 0, ValueType, 0, 0) <> 0 then
+        ValueType := REG_EXPAND_SZ_TYPE;
+      RegCloseKey(Key);
+    end;
+end;
+
+procedure SetPathRaw(Value: string; ValueType: Cardinal);
+begin
+  if ValueType = REG_SZ_TYPE then
+    RegWriteStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Value)
+  else
+    RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Value);
+end;
+
+// PathHasEntry reports whether dir is one of the entries of Paths (whole entries, any case).
+function PathHasEntry(Paths, Dir: string): Boolean;
+begin
   Result := Pos(';' + Lowercase(Dir) + ';', ';' + Lowercase(Paths) + ';') > 0;
 end;
 
-procedure AddToPath(Dir: string);
-var
-  Paths: string;
+function EndsWithExact(S, Tail: string): Boolean;
 begin
-  if PathContains(Dir) then
-    exit;
-  if not RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
-    Paths := '';
-  if (Paths <> '') and (Paths[Length(Paths)] <> ';') then
-    Paths := Paths + ';';
-  RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths + Dir);
+  Result := (Tail <> '') and (Length(S) >= Length(Tail)) and
+    (CompareStr(Copy(S, Length(S) - Length(Tail) + 1, Length(Tail)), Tail) = 0);
 end;
 
-procedure RemoveFromPath(Dir: string);
+// AddInstallerPath appends App and App\smolvm to the user's PATH, only the ones that are not
+// there yet, and records the exact text it appended (PathSuffix) so that uninstalling can take
+// out exactly that and leave every other byte, the separators and the value type alone. If the
+// PATH did not exist, PathWasAbsent remembers it, so uninstalling deletes it again.
+procedure AddInstallerPath(App: string);
 var
-  Paths, Needle: string;
+  Cur, Work, Added, OldSuffix, Dir: string;
+  ValueType, OldAbsent, NewAbsent: Cardinal;
+  Exists, Chained: Boolean;
+  I: Integer;
+begin
+  Exists := GetPathRaw(Cur, ValueType);
+  if not Exists then
+  begin
+    Cur := '';
+    ValueType := REG_EXPAND_SZ_TYPE;
+  end;
+  OldSuffix := '';
+  RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', OldSuffix);
+  OldAbsent := 0;
+  RegQueryDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', OldAbsent);
+  Work := Cur;
+  Added := '';
+  for I := 0 to 1 do
+  begin
+    if I = 0 then Dir := App else Dir := App + '\smolvm';
+    if not PathHasEntry(Work, Dir) then
+    begin
+      if (Work <> '') and (Work[Length(Work)] <> ';') then
+        Dir := ';' + Dir;
+      Work := Work + Dir;
+      Added := Added + Dir;
+    end;
+  end;
+  if Added <> '' then
+  begin
+    SetPathRaw(Work, ValueType);
+    // An earlier install of ours still at the end of PATH: its record carries over.
+    Chained := EndsWithExact(Cur, OldSuffix);
+    if Chained then
+    begin
+      Added := OldSuffix + Added;
+      NewAbsent := OldAbsent;
+    end
+    else if Exists then
+      NewAbsent := 0
+    else
+      NewAbsent := 1;
+    RegWriteStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', Added);
+    RegWriteDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', NewAbsent);
+    Log('PATH: appended ' + Added);
+  end;
+  RegWriteStringValue(HKEY_CURRENT_USER, FlagKey, 'InstallDir', App);
+end;
+
+// RemoveEntry deletes every whole entry equal to Dir (any case) from Paths together with one
+// neighbouring semicolon, and touches nothing else. It reports whether it removed anything.
+function RemoveEntry(var Paths: string; Dir: string): Boolean;
+var
+  Padded: string;
   P: Integer;
 begin
-  if not RegQueryStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths) then
-    exit;
-  // Search with a semicolon on both ends so only whole entries match.
-  Paths := ';' + Paths + ';';
-  Needle := ';' + Dir + ';';
-  P := Pos(Lowercase(Needle), Lowercase(Paths));
+  Result := False;
+  Padded := ';' + Paths + ';';
+  P := Pos(Lowercase(';' + Dir + ';'), Lowercase(Padded));
   while P > 0 do
   begin
-    Delete(Paths, P, Length(Needle) - 1);
-    P := Pos(Lowercase(Needle), Lowercase(Paths));
+    Delete(Padded, P, Length(Dir) + 1);
+    Result := True;
+    P := Pos(Lowercase(';' + Dir + ';'), Lowercase(Padded));
   end;
-  if (Length(Paths) > 0) and (Paths[1] = ';') then
-    Delete(Paths, 1, 1);
-  if (Length(Paths) > 0) and (Paths[Length(Paths)] = ';') then
-    Delete(Paths, Length(Paths), 1);
-  RegWriteExpandStringValue(HKEY_CURRENT_USER, EnvKey, 'Path', Paths);
+  if Result then
+  begin
+    if Length(Padded) >= 2 then
+      Paths := Copy(Padded, 2, Length(Padded) - 2)
+    else
+      Paths := '';
+  end;
 end;
 
-const
-  FlagKey = 'Software\adf-installer';
-
+// RemoveInstallerPath undoes AddInstallerPath for App. When PATH still ends with the exact text
+// the installer appended, that text is cut off. Otherwise (the user edited PATH since, or an
+// older installer wrote it) only the entries App and App\smolvm are removed. A PATH that did
+// not exist before the install is deleted again when nothing else is left in it.
+procedure RemoveInstallerPath(App: string);
+var
+  Cur, Suffix, RecDir: string;
+  ValueType, WasAbsent: Cardinal;
+  Changed: Boolean;
+begin
+  if not GetPathRaw(Cur, ValueType) then
+    exit;
+  Suffix := '';
+  RecDir := '';
+  WasAbsent := 0;
+  RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix', Suffix);
+  RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'InstallDir', RecDir);
+  RegQueryDWordValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent', WasAbsent);
+  Changed := False;
+  if (RecDir <> '') and SameText(RecDir, App) and EndsWithExact(Cur, Suffix) then
+  begin
+    Delete(Cur, Length(Cur) - Length(Suffix) + 1, Length(Suffix));
+    Changed := True;
+  end
+  else
+  begin
+    if RemoveEntry(Cur, App) then Changed := True;
+    if RemoveEntry(Cur, App + '\smolvm') then Changed := True;
+  end;
+  if not Changed then
+    exit;
+  if (Cur = '') and (WasAbsent = 1) then
+    RegDeleteValue(HKEY_CURRENT_USER, EnvKey, 'Path')
+  else
+    SetPathRaw(Cur, ValueType);
+  RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'PathSuffix');
+  RegDeleteValue(HKEY_CURRENT_USER, FlagKey, 'PathWasAbsent');
+  Log('PATH: removed the entries of ' + App);
+end;
 function SkillAddedByInstaller: Boolean;
 var
   Value: Cardinal;
@@ -170,15 +287,58 @@ begin
     Log('adf skill install failed, exit ' + IntToStr(Code));
 end;
 
+// RetireOldInstall is for an install over an existing one with a different folder. Both have
+// the same AppId, so Setup overwrites the uninstall entry and the old folder, its PATH entries
+// and its shortcut would be orphaned. This stops the old daemon, takes the old PATH entries out
+// and runs the old uninstaller silently (it removes the old program files and shortcut).
+procedure RetireOldInstall(OldDir: string);
+var
+  OldExe, Unins: string;
+  Code, I: Integer;
+  Found: TFindRec;
+begin
+  Log('retiring the earlier install in ' + OldDir);
+  OldExe := OldDir + '\adf.exe';
+  if FileExists(OldExe) then
+    Exec(OldExe, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  RemoveInstallerPath(OldDir);
+  Unins := '';
+  if FindFirst(OldDir + '\unins*.exe', Found) then
+  begin
+    try
+      Unins := OldDir + '\' + Found.Name;
+    finally
+      FindClose(Found);
+    end;
+  end;
+  if Unins <> '' then
+  begin
+    Exec(Unins, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART', '', SW_HIDE, ewWaitUntilTerminated, Code);
+    // The uninstaller finishes from a copy of itself, a moment after it returns.
+    for I := 1 to 150 do
+    begin
+      if not FileExists(OldExe) then
+        break;
+      Sleep(200);
+    end;
+  end
+  else
+    Log('no uninstaller in ' + OldDir + ', its files are left as they are');
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Exe: string;
+  Exe, OldDir: string;
   Code: Integer;
 begin
   // An older adf may have a daemon running from the folder being replaced.
   Exe := ExpandConstant('{app}\adf.exe');
   if FileExists(Exe) then
     Exec(Exe, 'daemon stop', '', SW_HIDE, ewWaitUntilTerminated, Code);
+  OldDir := '';
+  if RegQueryStringValue(HKEY_CURRENT_USER, FlagKey, 'InstallDir', OldDir) and (OldDir <> '') and
+     (not SameText(RemoveBackslash(OldDir), ExpandConstant('{app}'))) then
+    RetireOldInstall(RemoveBackslash(OldDir));
   Result := '';
 end;
 
@@ -186,8 +346,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssPostInstall then
   begin
-    AddToPath(ExpandConstant('{app}'));
-    AddToPath(ExpandConstant('{app}\smolvm'));
+    AddInstallerPath(ExpandConstant('{app}'));
     if WizardIsTaskSelected('skill') then
       InstallSkill;
   end;
@@ -204,8 +363,7 @@ begin
   end;
   if CurUninstallStep = usPostUninstall then
   begin
-    RemoveFromPath(ExpandConstant('{app}'));
-    RemoveFromPath(ExpandConstant('{app}\smolvm'));
+    RemoveInstallerPath(ExpandConstant('{app}'));
     RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, FlagKey);
   end;
 end;
