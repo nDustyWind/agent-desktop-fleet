@@ -34,6 +34,15 @@ skip.
 - Release dry runs: the two artifact uploads overwrite an earlier attempt, so re-running all jobs
   of the same dry run no longer fails on the artifact name. `scripts/build-release.sh` uses one
   hash tool and stops if it fails, instead of silently falling back to another.
+- Egress, with `--cname-check=doh` and `--rotate round-robin`: the DoH query now uses the same
+  proxy as the connection it belongs to, so one proxy sees the name instead of two.
+- Egress CNAME check: cached answers are kept per mode and DoH endpoint, so a desktop's own
+  `cname_doh` can no longer vouch for a name to other desktops or direct connections, and a
+  failed lookup in one mode no longer suppresses another's. DoH requests do not follow
+  redirects (a redirect fails open).
+- `--block-ip-literals` also covers numeric host spellings such as `0x7f000001`, `2130706433`,
+  `017700000001`, `127.1` and `0177.0.0.1`. They are matched by the address they denote (deny
+  and allow lists) and are never sent to DoH.
 - A request the old daemon had already started (`run_command`, create, fork, delete) could run a
   second time when the client retried it on a replacement daemon (crash, restart, `adf console
   --new-token`), because the idempotency keys lived in memory. The daemon now journals them in
