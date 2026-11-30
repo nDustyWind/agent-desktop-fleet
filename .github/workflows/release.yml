@@ -7,16 +7,32 @@ name: Release
 # smolvm, PATH, uninstaller) is built on a Windows runner, tested by installing and uninstalling
 # it, and added to the draft with its checksum; only then is the release published and the
 # formula updated.
+#
+# Run workflow by hand (Actions > Release > Run workflow) for a dry run, which is the default
+# there: everything is built and tested, the dist/ files and the installer are kept as workflow
+# artifacts, and no release is created or changed and the formula is not touched. Unchecking
+# dry_run on a tag ref repeats the real release for that tag.
 on:
   push:
     tags: ["v[0-9]*"]
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: "Build and test only: no release, no formula change, results kept as artifacts"
+        type: boolean
+        default: true
 
 permissions:
   contents: write
 
+env:
+  DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -27,6 +43,13 @@ jobs:
       - name: Check the tag and its changelog entry
         id: meta
         run: |
+          if [ "${DRY_RUN}" = true ]; then
+            # A manual dry run has no tag to check: build a placeholder version.
+            echo "dry run: skipping the tag, main and changelog checks"
+            echo "version=0.0.0-dryrun" >> "$GITHUB_OUTPUT"
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           tag="${GITHUB_REF_NAME}"
           echo "${tag}" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$' \
             || { echo "::error::${tag} is not a version tag such as v1.2.3 or v1.2.3-rc.1"; exit 1; }
@@ -49,7 +72,16 @@ jobs:
         run: go test ./...
       - name: Build
         run: scripts/build-release.sh "${{ steps.meta.outputs.version }}"
+      - name: Keep the build (dry run)
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-dist
+          path: dist
+          if-no-files-found: error
+          retention-days: 7
       - name: Publish release
+        if: env.DRY_RUN != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -67,7 +99,24 @@ jobs:
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Get the dry-run build
+        if: env.DRY_RUN == 'true'
+        uses: actions/download-artifact@v8
+        with:
+          name: dry-run-dist
+          path: dry-run-dist
+      - name: Get adf.exe from the dry-run build
+        if: env.DRY_RUN == 'true'
+        shell: pwsh
+        env:
+          RELEASE_VERSION: ${{ needs.release.outputs.version }}
+        run: |
+          $version = $env:RELEASE_VERSION
+          "ADF_VERSION=$version" | Out-File -Append -Encoding utf8 $env:GITHUB_ENV
+          Expand-Archive "dry-run-dist/adf_${version}_windows_amd64.zip" work
+          if (-not (Test-Path "work/adf_${version}_windows_amd64/adf.exe")) { throw 'the dry-run zip has no adf.exe' }
       - name: Get adf.exe from the release
+        if: env.DRY_RUN != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -86,7 +135,16 @@ jobs:
       - name: Test the installer (install, check, uninstall, check)
         shell: pwsh
         run: scripts/test-installer.ps1 -Installer dist/adf-setup-windows-x64.exe -Version $env:ADF_VERSION
+      - name: Keep the installer (dry run)
+        if: env.DRY_RUN == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: dry-run-installer
+          path: dist/adf-setup-windows-x64.exe
+          if-no-files-found: error
+          retention-days: 7
       - name: Add the installer to the release
+        if: env.DRY_RUN != 'true'
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -103,6 +161,7 @@ jobs:
   # a human to look at.
   publish:
     needs: windows-installer
+    if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.dry_run) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

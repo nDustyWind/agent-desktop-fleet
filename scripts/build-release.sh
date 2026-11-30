@@ -27,5 +27,5 @@ for target in windows/amd64 darwin/arm64 linux/amd64 linux/arm64; do
   fi
   rm -rf "$dist/$name"
 done
-(cd "$dist" && (command -v sha256sum >/dev/null && sha256sum ./*.tar.gz ./*.zip || shasum -a 256 ./*.tar.gz ./*.zip) | sed 's# \./# #' > checksums.txt)
+(cd "$dist" && (command -v sha256sum >/dev/null && sha256sum ./*.tar.gz ./*.zip || shasum -a 256 ./*.tar.gz ./*.zip) | sed -E 's# [ *]\./#  #' > checksums.txt)
 cat "$dist/checksums.txt"

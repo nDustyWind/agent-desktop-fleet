@@ -1,0 +1,8 @@
+#!/bin/sh
+# Test-only stand-in for Info-ZIP's `zip -qr NAME.zip DIR` (Git Bash has no zip; ubuntu runners
+# do). Only the form scripts/build-release.sh uses is supported; anything else fails loudly.
+# Uses the bsdtar that ships with Windows, which writes zip files with -a.
+[ "$1" = "-qr" ] && [ $# -eq 3 ] || { echo "zip shim: unsupported arguments: $*" >&2; exit 2; }
+out="$2"; case "$out" in /*|?:*) ;; *) out="$PWD/$out" ;; esac
+rm -f "$out"
+"${SystemRoot:-/c/Windows}/System32/tar.exe" -a -c -f "$out" "$3"

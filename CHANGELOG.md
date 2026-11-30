@@ -38,6 +38,19 @@ skip.
   `%VARS%` and the value type (REG_SZ or REG_EXPAND_SZ) survive, and a PATH that did not exist
   is deleted again. Installing over an existing install into a different folder used to orphan
   the old folder's PATH entries and program files; it now removes both first.
+- The release workflow can be started by hand (`workflow_dispatch`) with a `dry_run` option that
+  defaults to on: it builds and tests everything, including the Windows installer, keeps the
+  results as workflow artifacts, and creates no release and changes no formula. Pushing a tag
+  works as before.
+- `scripts/test-release-flow.ps1` executes the release workflow's real steps locally against a
+  fake `gh` and a throwaway local origin, for a normal release, a prerelease, an installer rerun,
+  a moved `main`, and failure injection.
+
+### Fixed
+
+- `scripts/build-release.sh` wrote `checksums.txt` lines as `<sha256> *name` when run with Git for
+  Windows' `sha256sum` (binary mode), which `sha256sum -c` and `render-formula.sh` do not read;
+  it now writes `<sha256>  name` everywhere. Found by running the release workflow locally.
 - The release workflow's `publish` job would have written a Homebrew formula with empty checksums
   (it read `dist/checksums.txt`, which only exists on the build runner) and pushed it to main
   after the release was public. It now downloads the published checksums, `render-formula.sh`
