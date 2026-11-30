@@ -15,7 +15,9 @@
 #>
 param(
     [string] $Installer = (Join-Path $PSScriptRoot '..\dist\adf-setup-windows-x64.exe'),
-    [string] $Version                                   # when given, adf --version must report it
+    [string] $Version,                                  # when given, adf --version must report it
+    # The user PATH is saved here (user-path-<timestamp>.json) before any scenario changes it.
+    [string] $BackupDir = ([IO.Path]::GetTempPath())
 )
 
 $ErrorActionPreference = 'Stop'
@@ -37,6 +39,41 @@ $shortcut = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\adf co
 function UserPath { [Environment]::GetEnvironmentVariable('Path', 'User') -split ';' | Where-Object { $_ } }
 
 $pathBefore = [Environment]::GetEnvironmentVariable('Path', 'User')
+
+# Raw access to HKCU\Environment\Path: the stored string (unexpanded %VARS% kept), its registry
+# type, and whether it exists at all. Anything less would hide the bugs the PATH scenarios test.
+function GetRawPath {
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment')
+    try {
+        $v = $k.GetValue('Path', $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+        if ($null -eq $v) { return @{ Exists = $false; Value = $null; Kind = $null } }
+        return @{ Exists = $true; Value = [string]$v; Kind = $k.GetValueKind('Path').ToString() }
+    } finally { $k.Close() }
+}
+function SetRawPath($state) {
+    $k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true)
+    try {
+        if ($state.Exists) { $k.SetValue('Path', $state.Value, [Microsoft.Win32.RegistryValueKind]$state.Kind) }
+        elseif ($null -ne $k.GetValue('Path', $null)) { $k.DeleteValue('Path') }
+    } finally { $k.Close() }
+    BroadcastEnvChange
+}
+function BroadcastEnvChange {
+    if (-not ('AdfTest.Native' -as [type])) {
+        Add-Type -Namespace AdfTest -Name Native -MemberDefinition '[System.Runtime.InteropServices.DllImport("user32.dll", SetLastError=true, CharSet=System.Runtime.InteropServices.CharSet.Auto)] public static extern System.IntPtr SendMessageTimeout(System.IntPtr hWnd, uint Msg, System.UIntPtr wParam, string lParam, uint flags, uint timeout, out System.UIntPtr result);'
+    }
+    $r = [UIntPtr]::Zero
+    [void][AdfTest.Native]::SendMessageTimeout([IntPtr]0xffff, 0x1A, [UIntPtr]::Zero, 'Environment', 2, 5000, [ref]$r)
+}
+function SamePath($a, $b) { $a.Exists -eq $b.Exists -and $a.Kind -ceq $b.Kind -and $a.Value -ceq $b.Value }
+function Show($s) { if ($s.Exists) { "[$($s.Kind)] '$($s.Value)'" } else { '(absent)' } }
+$rawBefore = GetRawPath
+New-Item -ItemType Directory -Force $BackupDir | Out-Null
+$backupFile = Join-Path $BackupDir ("user-path-" + (Get-Date -Format 'yyyyMMdd-HHmmss-fff') + '.json')
+@{ exists = $rawBefore.Exists; kind = $rawBefore.Kind; value = $rawBefore.Value
+   utf8base64 = if ($rawBefore.Exists) { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($rawBefore.Value)) } else { $null }
+ } | ConvertTo-Json | Set-Content -Encoding utf8 $backupFile
+Write-Host "user PATH saved to $backupFile"
 # The uninstaller runs "adf daemon stop"; point adf at an empty state folder so that cannot stop
 # a daemon the user is running.
 $savedAdfHome = $env:ADF_HOME
@@ -66,7 +103,7 @@ try {
     Check (-not (Test-Path $shortcut)) 'the Start menu entry is removed'
     Check ((UserPath) -notcontains $dir) 'adf is off the user PATH'
     Check ((UserPath) -notcontains (Join-Path $dir 'smolvm')) 'smolvm is off the user PATH'
-    Check (([Environment]::GetEnvironmentVariable('Path', 'User')) -eq $pathBefore) 'the user PATH is exactly as before'
+    Check (SamePath (GetRawPath) $rawBefore) 'the user PATH is exactly as before (value and type)'
 } finally {
     # After a failed check the install may still be there: uninstall it so nothing is left behind.
     $left = if (Test-Path $dir) { Get-ChildItem $dir -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
@@ -123,8 +160,83 @@ function RunSkillScenario([string] $name, [bool] $userHadSkill) {
 }
 RunSkillScenario 'skill added by the installer' $false
 RunSkillScenario 'skill the user already had' $true
-Check (([Environment]::GetEnvironmentVariable('Path', 'User')) -eq $pathBefore) 'the user PATH is exactly as before the skill scenarios'
+Check (SamePath (GetRawPath) $rawBefore) 'the user PATH is exactly as before the skill scenarios'
+
+# PATH scenarios. Each one sets the user PATH to a known raw state, installs and uninstalls with
+# the skill and template tasks off, and compares the raw PATH (string and type) afterwards. The
+# saved original is restored in a finally, whatever happens.
+function Install([string] $to) {
+    $p = Start-Process $Installer -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/MERGETASKS=`"!skill,!init`"", "/DIR=`"$to`"", "/LOG=`"$log`""
+    if ($p.ExitCode -ne 0) { throw "installer test failed: installer exits 0 into $to (got $($p.ExitCode))" }
+}
+function Uninstall([string] $from) {
+    $unins = Get-ChildItem $from -Filter 'unins*.exe' | Select-Object -First 1
+    if (-not $unins) { throw "installer test failed: no uninstaller in $from" }
+    $p = Start-Process $unins.FullName -Wait -PassThru -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"
+    if ($p.ExitCode -ne 0) { throw "installer test failed: uninstaller exits 0 (got $($p.ExitCode))" }
+    for ($i = 0; $i -lt 100 -and (Test-Path (Join-Path $from 'adf.exe')); $i++) { Start-Sleep -Milliseconds 200 }
+}
+function Entries { (GetRawPath).Value -split ';' }
+function RunPathScenario([string] $name, $start, [string] $mode) {
+    $dir1 = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-a-" + [Guid]::NewGuid())
+    $dir2 = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-b-" + [Guid]::NewGuid())
+    $fake = Join-Path ([IO.Path]::GetTempPath()) ("adf-install-test-home-" + [Guid]::NewGuid())
+    New-Item -ItemType Directory -Force $fake | Out-Null
+    $savedProfile = $env:USERPROFILE; $savedClaude = $env:CLAUDE_CONFIG_DIR
+    $env:USERPROFILE = $fake; $env:CLAUDE_CONFIG_DIR = Join-Path $fake 'claude'
+    try {
+        SetRawPath $start
+        Check (SamePath (GetRawPath) $start) "$name`: starting PATH is $(Show $start)"
+        Install $dir1
+        $after = GetRawPath
+        Check ((Entries) -contains $dir1 -and (Entries) -contains (Join-Path $dir1 'smolvm')) "$name`: both entries are on PATH after install"
+        Check ($after.Kind -ceq $(if ($start.Exists) { $start.Kind } else { 'ExpandString' })) "$name`: the PATH type is kept by install ($($after.Kind))"
+        $live = $dir1
+        switch ($mode) {
+            'twice' {
+                Install $dir1
+                Check (@(Entries | Where-Object { $_ -eq $dir1 }).Count -eq 1 -and @(Entries | Where-Object { $_ -eq (Join-Path $dir1 'smolvm') }).Count -eq 1) "$name`: a second install does not duplicate the entries"
+            }
+            'otherdir' {
+                Install $dir2
+                $live = $dir2
+                Check ((Entries) -notcontains $dir1 -and (Entries) -notcontains (Join-Path $dir1 'smolvm')) "$name`: the old directory's PATH entries are gone"
+                Check ((Entries) -contains $dir2 -and (Entries) -contains (Join-Path $dir2 'smolvm')) "$name`: the new directory's PATH entries are there"
+                Check (-not (Test-Path (Join-Path $dir1 'adf.exe')) -and -not (Test-Path (Join-Path $dir1 'smolvm'))) "$name`: the old directory's program files are removed"
+                Check (Test-Path (Join-Path $dir2 'adf.exe')) "$name`: the new directory has the program files"
+            }
+        }
+        Uninstall $live
+        Check (SamePath (GetRawPath) $start) "$name`: after uninstall the PATH is exactly $(Show $start), got $(Show (GetRawPath))"
+        Check (-not (Test-Path $flagKey)) "$name`: the installer record is gone after uninstall"
+    } finally {
+        foreach ($d in $dir1, $dir2) {
+            $left = if (Test-Path $d) { Get-ChildItem $d -Filter 'unins*.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 }
+            if ($left) { Start-Process $left.FullName -Wait -ArgumentList "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART" | Out-Null; Start-Sleep -Seconds 2 }
+            if (Test-Path $d) { Remove-Item -Recurse -Force $d -ErrorAction SilentlyContinue }
+        }
+        Remove-Item -Recurse -Force $fake -ErrorAction SilentlyContinue
+        Remove-Item -Recurse -Force $flagKey -ErrorAction SilentlyContinue
+        $env:USERPROFILE = $savedProfile
+        if ($null -eq $savedClaude) { Remove-Item env:CLAUDE_CONFIG_DIR -ErrorAction SilentlyContinue } else { $env:CLAUDE_CONFIG_DIR = $savedClaude }
+        SetRawPath $rawBefore
+    }
+}
+try {
+    RunPathScenario 'PATH ending in a semicolon' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;C:\Windows\System32;' } 'once'
+    RunPathScenario 'PATH stored as REG_SZ' @{ Exists = $true; Kind = 'String'; Value = 'C:\Windows;C:\Windows\System32' } 'once'
+    RunPathScenario 'PATH with an unexpanded variable' @{ Exists = $true; Kind = 'ExpandString'; Value = '%USERPROFILE%\bin;C:\Windows;;C:\Tools' } 'once'
+    RunPathScenario 'PATH absent' @{ Exists = $false } 'once'
+    RunPathScenario 'PATH empty' @{ Exists = $true; Kind = 'String'; Value = '' } 'once'
+    RunPathScenario 'upgrade into a different directory' @{ Exists = $true; Kind = 'ExpandString'; Value = '%USERPROFILE%\bin;C:\Windows;' } 'otherdir'
+    RunPathScenario 'install twice into the same directory' @{ Exists = $true; Kind = 'ExpandString'; Value = 'C:\Windows;%SystemRoot%' } 'twice'
+} finally {
+    SetRawPath $rawBefore
+}
+Check (SamePath (GetRawPath) $rawBefore) "the user PATH is byte for byte as it was at the start ($backupFile)"
 Write-Host 'installer test passed'
 } finally {
+    # Whatever happened above, the user's PATH goes back exactly as it was (a no-op normally).
+    if (-not (SamePath (GetRawPath) $rawBefore)) { SetRawPath $rawBefore }
     if ($null -eq $savedAdfHome) { Remove-Item env:ADF_HOME -ErrorAction SilentlyContinue } else { $env:ADF_HOME = $savedAdfHome }
 }

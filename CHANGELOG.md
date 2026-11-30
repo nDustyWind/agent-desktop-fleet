@@ -14,6 +14,11 @@ skip.
 
 ### Fixed
 
+- The Windows installer now undoes its PATH change exactly. It records the text it appended to the
+  user PATH and cuts off just that on uninstall, so a trailing `;`, empty segments, unexpanded
+  `%VARS%` and the value type (REG_SZ or REG_EXPAND_SZ) survive, and a PATH that did not exist
+  is deleted again. Installing over an existing install into a different folder used to orphan
+  the old folder's PATH entries and program files; it now removes both first.
 - The release workflow's `publish` job would have written a Homebrew formula with empty checksums
   (it read `dist/checksums.txt`, which only exists on the build runner) and pushed it to main
   after the release was public. It now downloads the published checksums, `render-formula.sh`
