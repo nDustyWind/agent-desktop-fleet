@@ -288,9 +288,25 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	if deny.host(host) {
 		return nil, "", &proxy.DeniedError{Reason: host + " is on the deny list"}
 	}
+	// A numeric host such as 0x7f000001 or 127.1 is an IP literal too: clients and proxies
+	// resolve it like one. Rules see the address it denotes, never the spelling.
+	canon, numeric := numericHost(host)
+	if numeric && canon.IsValid() {
+		if deny.addr(canon) {
+			return nil, "", &proxy.DeniedError{Reason: host + " is on the deny list"}
+		}
+	}
 	if rules.BlockIPLiterals {
-		if _, err := netip.ParseAddr(host); err == nil && !allow.host(host) {
+		_, perr := netip.ParseAddr(host)
+		switch {
+		case numeric && !(canon.IsValid() && allow.addr(canon)):
 			return nil, "", &proxy.DeniedError{Reason: "connections to bare IP addresses are blocked for this desktop (" + host + ")"}
+		case !numeric && perr == nil && !allow.host(host):
+			return nil, "", &proxy.DeniedError{Reason: "connections to bare IP addresses are blocked for this desktop (" + host + ")"}
+		case numeric:
+			// Allowed by its canonical address: connect to that address, not the spelling.
+			host = canon.String()
+			r.Target = net.JoinHostPort(host, port)
 		}
 	}
 	if rules.BlockTrackers && IsTracker(host) {
@@ -299,6 +315,9 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	// A name checked against allow: an IP range on the list can still admit it below, once
 	// it resolves (direct connections only).
 	nameAllowed := allow.empty() || allow.host(host)
+	if numeric && canon.IsValid() {
+		nameAllowed = allow.empty() || allow.addr(canon)
+	}
 	if len(proxies) == 0 {
 		conn, err := g.dialDirect(ctx, host, port, rules, deny, allow, nameAllowed)
 		return conn, "direct", err
@@ -308,10 +327,17 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	}
 	// Opt-in CNAME check for a proxied name (never for an IP literal, which has no CNAME).
 	if rules.BlockTrackers && rules.CNAMECheck != "" {
-		if _, err := netip.ParseAddr(host); err != nil {
-			if t := g.cloakedTrackerProxied(ctx, host, rules, key, proxies); t != "" {
+		if _, err := netip.ParseAddr(host); err != nil && !numeric {
+			// One rotation step per connection: the DoH query and the connection use the
+			// same proxy, so only one proxy ever sees the name.
+			pl, err := g.plan(key, proxies, rules.Rotate)
+			if err != nil {
+				return nil, "", err
+			}
+			if t := g.cloakedTrackerProxied(ctx, host, rules, pl); t != "" {
 				return nil, "", &proxy.DeniedError{Reason: fmt.Sprintf("%s is an alias of %s, which is on the ad and tracker block list", host, t)}
 			}
+			return g.dialPlan(ctx, pl, r.Target)
 		}
 	}
 	return g.dialVia(ctx, key, proxies, rules.Rotate, r.Target)
@@ -385,6 +411,21 @@ func (g *Gateway) dialDirect(ctx context.Context, host, port string, rules Rules
 // cannot be reached. A proxy that answers with a refusal is not skipped: the next one would
 // most likely refuse too, and the app should hear why.
 func (g *Gateway) dialVia(ctx context.Context, key string, urls []string, rotate, target string) (net.Conn, string, error) {
+	pl, err := g.plan(key, urls, rotate)
+	if err != nil {
+		return nil, "", err
+	}
+	return g.dialPlan(ctx, pl, target)
+}
+
+// connPlan is the proxies of one connection and the order to try them in. Computing it
+// once (it takes a round-robin step) lets everything one connection does use the same order.
+type connPlan struct {
+	ups   []Upstream
+	order []int
+}
+
+func (g *Gateway) plan(key string, urls []string, rotate string) (*connPlan, error) {
 	ups := make([]Upstream, 0, len(urls))
 	for _, s := range urls {
 		u, err := ParseUpstream(s)
@@ -394,13 +435,16 @@ func (g *Gateway) dialVia(ctx context.Context, key string, urls []string, rotate
 		ups = append(ups, u)
 	}
 	if len(ups) == 0 {
-		return nil, "", errors.New("no usable proxy")
+		return nil, errors.New("no usable proxy")
 	}
-	order := g.order(key, ups, rotate)
+	return &connPlan{ups: ups, order: g.order(key, ups, rotate)}, nil
+}
+
+func (g *Gateway) dialPlan(ctx context.Context, pl *connPlan, target string) (net.Conn, string, error) {
 	var last error
 	var lastVia string
-	for _, i := range order {
-		u := ups[i]
+	for _, i := range pl.order {
+		u := pl.ups[i]
 		conn, err := Dial(ctx, g.Dialer, u, target)
 		if err == nil {
 			g.markUp(u.URL())

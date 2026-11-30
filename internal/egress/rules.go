@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -359,4 +360,95 @@ func (r Rules) KeepSecrets(old Rules) (Rules, error) {
 		}
 	}
 	return out, nil
+}
+
+// numericHost recognises the legacy inet_aton spellings of an IPv4 address that
+// netip.ParseAddr rejects: one to four dotted parts (an optional trailing dot), each decimal,
+// octal (leading 0) or hex (0x), the last part filling the remaining bytes, such as
+// 0x7f000001, 2130706433, 017700000001, 127.1 and 0177.0.0.1. As in the WHATWG URL IPv4
+// parser, a host whose last part is a number is numeric whether or not it is valid; then the
+// address is the zero value (an invalid spelling still never names a host). Names such as
+// 1password.com, 0x.example.com, 123abc.net and 1e3.example are not numeric. Plain
+// dotted quads and IPv6 are for netip.ParseAddr and report false here.
+func numericHost(h string) (netip.Addr, bool) {
+	if _, err := netip.ParseAddr(h); err == nil {
+		return netip.Addr{}, false
+	}
+	parts := strings.Split(h, ".")
+	if len(parts) > 1 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if !isNumberSyntax(parts[len(parts)-1]) {
+		return netip.Addr{}, false
+	}
+	if len(parts) > 4 {
+		return netip.Addr{}, true
+	}
+	var vals []uint64
+	for _, p := range parts {
+		v, ok := numberPart(p)
+		if !ok {
+			return netip.Addr{}, true
+		}
+		vals = append(vals, v)
+	}
+	last := vals[len(vals)-1]
+	for _, v := range vals[:len(vals)-1] {
+		if v > 255 {
+			return netip.Addr{}, true
+		}
+	}
+	if last >= uint64(1)<<(8*uint(5-len(vals))) {
+		return netip.Addr{}, true
+	}
+	n := last
+	for i, v := range vals[:len(vals)-1] {
+		n += v << (8 * uint(3-i))
+	}
+	return netip.AddrFrom4([4]byte{byte(n >> 24), byte(n >> 16), byte(n >> 8), byte(n)}), true
+}
+
+// isNumberSyntax reports whether p looks like a number: digits, or 0x and hex digits.
+func isNumberSyntax(p string) bool {
+	if p == "" {
+		return false
+	}
+	if len(p) >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X') {
+		for _, c := range p[2:] {
+			if !isHex(c) {
+				return false
+			}
+		}
+		return true
+	}
+	for _, c := range p {
+		if c < '0' || c > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func isHex(c rune) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F'
+}
+
+// numberPart parses one part as decimal, octal (leading 0) or hex (0x); ok is false for
+// anything else, including a value too large for 64 bits.
+func numberPart(p string) (uint64, bool) {
+	if !isNumberSyntax(p) {
+		return 0, false
+	}
+	base, digits := 10, p
+	switch {
+	case len(p) >= 2 && p[0] == '0' && (p[1] == 'x' || p[1] == 'X'):
+		base, digits = 16, p[2:]
+	case len(p) >= 2 && p[0] == '0':
+		base, digits = 8, p[1:]
+	}
+	if digits == "" {
+		return 0, true
+	}
+	v, err := strconv.ParseUint(digits, base, 64)
+	return v, err == nil
 }

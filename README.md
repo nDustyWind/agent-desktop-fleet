@@ -364,15 +364,15 @@ How it works:
   cloaking is not caught. Opt in with `--cname-check` (`cname_check`): `local` asks your
   computer's resolver, so **your local DNS sees every host name** the desktop visits; `doh` sends
   one DNS-over-HTTPS query per new name to an endpoint, **through the same upstream proxy** the
-  connection will use, so the local resolver never sees it (the endpoint and the proxy do). The
+  connection will use (one rotation step per connection, so with round-robin the query and the connection share a proxy and only that proxy sees the name), so the local resolver never sees it (the endpoint and the proxy do). Redirects from the endpoint are not followed (a redirect counts as a failure). The
   endpoint must speak the JSON API (`application/dns-json`). The default is Cloudflare's
   `https://cloudflare-dns.com/dns-query`; change it with `--cname-doh URL` (`cname_doh`) or
   `ADF_CNAME_DOH_URL` in the daemon's environment. Only the host name is sent, with no cookies
-  or user agent. Both modes need `--block-trackers`, share the 1.5 s cap, the 10-minute cache and
-  the fail-open rule, and skip names that were already refused. Not covered: a tracker requested
+  or user agent. Both modes need `--block-trackers`, share the 1.5 s cap, the 10-minute cache (kept per mode and per endpoint, so one desktop's
+  endpoint never vouches for a name to another) and the fail-open rule, and skip names that were already refused. Not covered: a tracker requested
   by IP literal is not blocked (there is no usable list of tracker addresses); use
   `--block-ip-literals` (`block_ip_literals`) to refuse every connection to a bare IP address
-  unless an `--allow` IP or range matches it. That is for locked-down tasks: it breaks pages and
+  unless an `--allow` IP or range matches it. Numeric spellings such as `0x7f000001`, `2130706433`, `017700000001` and `127.1` count as IP literals and are matched by the address they denote; they are never sent to DoH. That is for locked-down tasks: it breaks pages and
   apps that use IP URLs, such as local dev servers and websockets to an address (loopback and
   link-local are refused for direct connections anyway; private networks only with
   `--block-private`).

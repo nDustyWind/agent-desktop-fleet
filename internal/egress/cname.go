@@ -53,18 +53,18 @@ func (g *Gateway) cloakedTracker(ctx context.Context, host string) string {
 	if !ok {
 		return ""
 	}
-	return g.checkCloak(ctx, host, cr.LookupCNAME)
+	return g.checkCloak(ctx, host, "local|", cr.LookupCNAME)
 }
 
 // cloakedTrackerProxied is cloakedTracker for a connection through upstream proxies, which
 // the rules must have opted into (CNAMECheck). "local" uses the local resolver; "doh" asks a
 // DoH server through the same proxies, so the local resolver never sees the name.
-func (g *Gateway) cloakedTrackerProxied(ctx context.Context, host string, rules Rules, key string, proxies []string) string {
+func (g *Gateway) cloakedTrackerProxied(ctx context.Context, host string, rules Rules, pl *connPlan) string {
 	switch rules.CNAMECheck {
 	case CNAMELocal:
 		return g.cloakedTracker(ctx, host)
 	case CNAMEDoHMode:
-		return g.checkCloakDoH(ctx, host, rules, key, proxies)
+		return g.checkCloakDoH(ctx, host, rules, pl)
 	}
 	return ""
 }
@@ -72,11 +72,16 @@ func (g *Gateway) cloakedTrackerProxied(ctx context.Context, host string, rules 
 // checkCloak follows host's CNAME chain with lookup. A lookup that fails or takes over 1.5 s
 // counts as clean: an ordinary site is never blocked for a DNS hiccup. Answers are cached,
 // so a repeat connection adds no latency.
-func (g *Gateway) checkCloak(ctx context.Context, host string, lookup lookupFunc) string {
+//
+// scope is part of the cache key ("local|", or "doh|<endpoint>"): an answer, or a
+// failure, from one resolver never stands in for another's, so a desktop that points
+// cname_doh at a server of its choosing cannot vouch for a name to anyone else.
+func (g *Gateway) checkCloak(ctx context.Context, host, scope string, lookup lookupFunc) string {
 	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	ck := scope + "|" + host
 	now := g.now()
 	g.mu.Lock()
-	e, hit := g.cnames[host]
+	e, hit := g.cnames[ck]
 	g.mu.Unlock()
 	if hit && now.Before(e.expires) {
 		return e.tracker
@@ -110,21 +115,21 @@ func (g *Gateway) checkCloak(ctx context.Context, host string, lookup lookupFunc
 	if g.cnames == nil || len(g.cnames) >= cnameCache {
 		g.cnames = map[string]cnameEntry{}
 	}
-	g.cnames[host] = cnameEntry{tracker: found, expires: now.Add(ttl)}
+	g.cnames[ck] = cnameEntry{tracker: found, expires: now.Add(ttl)}
 	g.mu.Unlock()
 	return found
 }
 
 // checkCloakDoH is checkCloak with one DoH query, made through proxies, that returns the
 // whole chain at once.
-func (g *Gateway) checkCloakDoH(ctx context.Context, host string, rules Rules, key string, proxies []string) string {
+func (g *Gateway) checkCloakDoH(ctx context.Context, host string, rules Rules, pl *connPlan) string {
 	var chain map[string]string
 	var chainErr error
 	fetched := false
-	return g.checkCloak(ctx, host, func(ctx context.Context, name string) (string, error) {
+	return g.checkCloak(ctx, host, "doh|"+dohURL(rules), func(ctx context.Context, name string) (string, error) {
 		if !fetched {
 			fetched = true
-			chain, chainErr = g.dohChain(ctx, name, rules, key, proxies)
+			chain, chainErr = g.dohChain(ctx, name, rules, pl)
 		}
 		if chainErr != nil {
 			return "", chainErr
@@ -148,9 +153,9 @@ func dohURL(rules Rules) string {
 }
 
 // dohChain asks the DoH endpoint for host's A records, through the desktop's upstream
-// proxies, and returns the CNAME links of the answer (name to target). Nothing but host is
+// proxies (the connection's own plan, so they see the name through one proxy only), and returns the CNAME links of the answer (name to target). Nothing but host is
 // sent: no client address hints, no cookies, no user agent.
-func (g *Gateway) dohChain(ctx context.Context, host string, rules Rules, key string, proxies []string) (map[string]string, error) {
+func (g *Gateway) dohChain(ctx context.Context, host string, rules Rules, pl *connPlan) (map[string]string, error) {
 	u, err := url.Parse(dohURL(rules))
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" {
 		return nil, errors.New("bad DoH endpoint")
@@ -161,7 +166,7 @@ func (g *Gateway) dohChain(ctx context.Context, host string, rules Rules, key st
 	u.RawQuery = q.Encode()
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, _, addr string) (net.Conn, error) {
-			conn, _, err := g.dialVia(ctx, key, proxies, rules.Rotate, addr)
+			conn, _, err := g.dialPlan(ctx, pl, addr)
 			return conn, err
 		},
 		TLSClientConfig:     dohTLS,
@@ -176,7 +181,12 @@ func (g *Gateway) dohChain(ctx context.Context, host string, rules Rules, key st
 	}
 	req.Header.Set("Accept", "application/dns-json")
 	req.Header["User-Agent"] = []string{""} // omit Go's default
-	resp, err := (&http.Client{Transport: tr}).Do(req)
+	resp, err := (&http.Client{
+		Transport: tr,
+		// A redirect is a failure (fail open): the endpoint is the one the rules named, and
+		// a second hop would send the name somewhere nobody chose.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}).Do(req)
 	if err != nil {
 		return nil, err
 	}
