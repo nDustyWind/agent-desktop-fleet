@@ -288,6 +288,11 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	if deny.host(host) {
 		return nil, "", &proxy.DeniedError{Reason: host + " is on the deny list"}
 	}
+	if rules.BlockIPLiterals {
+		if _, err := netip.ParseAddr(host); err == nil && !allow.host(host) {
+			return nil, "", &proxy.DeniedError{Reason: "connections to bare IP addresses are blocked for this desktop (" + host + ")"}
+		}
+	}
 	if rules.BlockTrackers && IsTracker(host) {
 		return nil, "", &proxy.DeniedError{Reason: host + " is on the ad and tracker block list"}
 	}
@@ -300,6 +305,14 @@ func (g *Gateway) connect(ctx context.Context, desktop string, r proxy.Request) 
 	}
 	if !nameAllowed {
 		return nil, "", &proxy.DeniedError{Reason: host + " is not on the allow list"}
+	}
+	// Opt-in CNAME check for a proxied name (never for an IP literal, which has no CNAME).
+	if rules.BlockTrackers && rules.CNAMECheck != "" {
+		if _, err := netip.ParseAddr(host); err != nil {
+			if t := g.cloakedTrackerProxied(ctx, host, rules, key, proxies); t != "" {
+				return nil, "", &proxy.DeniedError{Reason: fmt.Sprintf("%s is an alias of %s, which is on the ad and tracker block list", host, t)}
+			}
+		}
 	}
 	return g.dialVia(ctx, key, proxies, rules.Rotate, r.Target)
 }

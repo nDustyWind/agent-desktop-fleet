@@ -14,15 +14,18 @@ import (
 )
 
 type egressSetIn struct {
-	Desktop       string              `json:"desktop" jsonschema:"name of the desktop"`
-	Proxies       []string            `json:"proxies,omitempty" jsonschema:"upstream proxies such as http://user:pass@host:port, https://host:443 or socks5://user:pass@host:1080; several rotate with failover; empty goes direct"`
-	Rotate        string              `json:"rotate,omitempty" jsonschema:"sticky (default: one proxy per desktop until it fails) or round-robin (the next proxy for every connection)"`
-	Allow         []string            `json:"allow,omitempty" jsonschema:"only these destinations: host names (subdomains included), IPs or CIDR ranges"`
-	Deny          []string            `json:"deny,omitempty" jsonschema:"destinations to refuse: host names (subdomains included), IPs or CIDR ranges"`
-	Strict        bool                `json:"strict,omitempty" jsonschema:"let nothing leave the desktop except through adf (apps that ignore the proxy lose the network); may restart the desktop once"`
-	BlockPrivate  bool                `json:"block_private,omitempty" jsonschema:"refuse direct connections to private networks (10/8, 172.16/12, 192.168/16)"`
-	Routes        map[string][]string `json:"routes,omitempty" jsonschema:"named alternative proxy lists; an app selects one by giving its name as the proxy user name"`
-	BlockTrackers bool                `json:"block_trackers,omitempty" jsonschema:"refuse known ad, tracking and audience-measurement hosts: ad-heavy news and video pages load faster and use far less of the desktop's memory, so they are much less likely to hang it (consent tools, CDNs and tag managers are left alone)"`
+	Desktop         string              `json:"desktop" jsonschema:"name of the desktop"`
+	Proxies         []string            `json:"proxies,omitempty" jsonschema:"upstream proxies such as http://user:pass@host:port, https://host:443 or socks5://user:pass@host:1080; several rotate with failover; empty goes direct"`
+	Rotate          string              `json:"rotate,omitempty" jsonschema:"sticky (default: one proxy per desktop until it fails) or round-robin (the next proxy for every connection)"`
+	Allow           []string            `json:"allow,omitempty" jsonschema:"only these destinations: host names (subdomains included), IPs or CIDR ranges"`
+	Deny            []string            `json:"deny,omitempty" jsonschema:"destinations to refuse: host names (subdomains included), IPs or CIDR ranges"`
+	Strict          bool                `json:"strict,omitempty" jsonschema:"let nothing leave the desktop except through adf (apps that ignore the proxy lose the network); may restart the desktop once"`
+	BlockPrivate    bool                `json:"block_private,omitempty" jsonschema:"refuse direct connections to private networks (10/8, 172.16/12, 192.168/16)"`
+	Routes          map[string][]string `json:"routes,omitempty" jsonschema:"named alternative proxy lists; an app selects one by giving its name as the proxy user name"`
+	BlockTrackers   bool                `json:"block_trackers,omitempty" jsonschema:"refuse known ad, tracking and audience-measurement hosts: ad-heavy news and video pages load faster and use far less of the desktop's memory, so they are much less likely to hang it (consent tools, CDNs and tag managers are left alone)"`
+	CNAMECheck      string              `json:"cname_check,omitempty" jsonschema:"with block_trackers and proxies: also refuse names whose CNAME chain leads to a tracker, for connections through an upstream proxy (direct ones are always checked). off (default); local asks this computer's DNS resolver, which then sees every host name; doh asks a DNS-over-HTTPS server through the same upstream proxy, so the local resolver never sees the names"`
+	CNAMEDoH        string              `json:"cname_doh,omitempty" jsonschema:"https DoH JSON endpoint for cname_check=doh; default is the daemon's ADF_CNAME_DOH_URL or Cloudflare's cloudflare-dns.com/dns-query"`
+	BlockIPLiterals bool                `json:"block_ip_literals,omitempty" jsonschema:"refuse connections to bare IP addresses (v4 or v6) unless an allow entry matches; for locked-down tasks, it breaks pages and apps that use IP URLs"`
 }
 
 type egressDesktopIn struct {
@@ -69,6 +72,7 @@ func (t *tools) egressSet(ctx context.Context, _ *mcp.CallToolRequest, in egress
 	st, err := t.opts.Egress.SetEgress(ctx, in.Desktop, egress.Rules{
 		Proxies: in.Proxies, Rotate: in.Rotate, Allow: in.Allow, Deny: in.Deny,
 		Strict: in.Strict, BlockPrivate: in.BlockPrivate, BlockTrackers: in.BlockTrackers, Routes: in.Routes,
+		CNAMECheck: in.CNAMECheck, CNAMEDoH: in.CNAMEDoH, BlockIPLiterals: in.BlockIPLiterals,
 	})
 	if err != nil {
 		return nil, nil, explain(in.Desktop, err)
