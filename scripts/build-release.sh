@@ -27,5 +27,11 @@ for target in windows/amd64 darwin/arm64 linux/amd64 linux/arm64; do
   fi
   rm -rf "$dist/$name"
 done
-(cd "$dist" && (command -v sha256sum >/dev/null && sha256sum ./*.tar.gz ./*.zip || shasum -a 256 ./*.tar.gz ./*.zip) | sed -E 's# [ *]\./#  #' > checksums.txt)
+if command -v sha256sum >/dev/null 2>&1; then
+  sums() { sha256sum ./*.tar.gz ./*.zip; }
+else
+  sums() { shasum -a 256 ./*.tar.gz ./*.zip; }
+fi
+# One tool, no silent fallback if it fails; "hash  name" lines whichever mode it printed.
+(cd "$dist" && sums > checksums.raw && sed -E 's# [ *]\./#  #' checksums.raw > checksums.txt && rm checksums.raw)
 cat "$dist/checksums.txt"

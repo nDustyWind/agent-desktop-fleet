@@ -80,6 +80,7 @@ jobs:
           path: dist
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
       - name: Publish release
         if: env.DRY_RUN != 'true'
         env:
@@ -143,6 +144,7 @@ jobs:
           path: dist/adf-setup-windows-x64.exe
           if-no-files-found: error
           retention-days: 7
+          overwrite: true
       - name: Add the installer to the release
         if: env.DRY_RUN != 'true'
         shell: pwsh

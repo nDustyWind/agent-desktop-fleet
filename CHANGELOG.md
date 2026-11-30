@@ -25,6 +25,9 @@ skip.
 
 ### Fixed
 
+- Release dry runs: the two artifact uploads overwrite an earlier attempt, so re-running all jobs
+  of the same dry run no longer fails on the artifact name. `scripts/build-release.sh` uses one
+  hash tool and stops if it fails, instead of silently falling back to another.
 - A request the old daemon had already started (`run_command`, create, fork, delete) could run a
   second time when the client retried it on a replacement daemon (crash, restart, `adf console
   --new-token`), because the idempotency keys lived in memory. The daemon now journals them in
