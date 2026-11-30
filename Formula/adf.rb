@@ -2,24 +2,24 @@
 class Adf < Formula
   desc "Fleet of lightweight sandboxed Linux desktops for AI agents"
   homepage "https://github.com/nDustyWind/agent-desktop-fleet"
-  version "0.2.0"
+  version "0.3.0"
   license "Apache-2.0"
 
   on_macos do
     on_arm do
-      url "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/v0.2.0/adf_0.2.0_darwin_arm64.tar.gz"
-      sha256 "bc6d2da1bfe576e289f8f96659b30d7cda707b02755f3ad90a0f920dd2e799ea"
+      url "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/v0.3.0/adf_0.3.0_darwin_arm64.tar.gz"
+      sha256 "6c0add4c7dee39720dbd945cb829cc2aaee44d6f5a077e3e618f0526ef959584"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/v0.2.0/adf_0.2.0_linux_amd64.tar.gz"
-      sha256 "2662f2ceef1703e0c18e63153fe0ec1ea93fd00bed2c134f6cb340f054743a78"
+      url "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/v0.3.0/adf_0.3.0_linux_amd64.tar.gz"
+      sha256 "b031bade6f13afb3c592fa4dc871b2f6502df8131a7774e44ac3e26c40a93d92"
     end
     on_arm do
-      url "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/v0.2.0/adf_0.2.0_linux_arm64.tar.gz"
-      sha256 "3c4ba057fdf571ca961dd41e877d58a394e98e8bdaeb14fee286fcd67f377843"
+      url "https://github.com/nDustyWind/agent-desktop-fleet/releases/download/v0.3.0/adf_0.3.0_linux_arm64.tar.gz"
+      sha256 "af62071556f3911a67f90be011eda5697caadcf7333bd6b17445afe278d5abe6"
     end
   end
 
