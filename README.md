@@ -90,7 +90,9 @@ curl -fsSL https://raw.githubusercontent.com/nDustyWind/agent-desktop-fleet/main
   [releases page](https://github.com/nDustyWind/agent-desktop-fleet/releases); every change is
   listed in [CHANGELOG.md](CHANGELOG.md).
 
-Then run `adf doctor`, which checks smolvm and hardware virtualization.
+Then open a new terminal (an install changes the PATH only for terminals started afterwards) and run
+`adf doctor`, which checks smolvm and hardware virtualization. A silent install that prepares the
+desktop template waits for it, which can take a few minutes.
 
 ### Requirements
 

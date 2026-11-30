@@ -118,14 +118,29 @@ jobs:
           esac
           gh release edit "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --draft=false ${flags}
       - name: Update the Homebrew formula
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           case "${GITHUB_REF_NAME}" in *-*) echo "prerelease: formula left alone"; exit 0 ;; esac
-          git fetch origin main
-          git checkout main
-          scripts/render-formula.sh "${GITHUB_REF_NAME#v}"
-          # The repository's commits use a single author identity.
+          # dist/ is not in the repository: take the published checksums, which now include
+          # the Windows installer, from the release itself.
+          mkdir -p dist
+          gh release download "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" --pattern checksums.txt --dir dist --clobber
           git config user.name "Claude"
           git config user.email "noreply@anthropic.com"
-          git add Formula/adf.rb
-          git commit -m "chore: update the Homebrew formula for ${GITHUB_REF_NAME}"
-          git push origin main
+          # The repository's commits use a single author identity. Main may have moved since the
+          # tag was pushed, so rebase onto it and retry a few times.
+          git checkout main
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git reset --hard origin/main
+            scripts/render-formula.sh "${GITHUB_REF_NAME#v}"
+            git add Formula/adf.rb
+            git diff --cached --quiet && { echo "formula already up to date"; exit 0; }
+            git commit -m "chore: update the Homebrew formula for ${GITHUB_REF_NAME}"
+            git push origin main && exit 0
+            echo "push failed (attempt ${attempt}); trying again on the latest main"
+            sleep 5
+          done
+          echo "::error::could not push the Homebrew formula after 3 attempts; the release itself is published"
+          exit 1

@@ -14,6 +14,11 @@ skip.
 
 ### Fixed
 
+- The release workflow's `publish` job would have written a Homebrew formula with empty checksums
+  (it read `dist/checksums.txt`, which only exists on the build runner) and pushed it to main
+  after the release was public. It now downloads the published checksums, `render-formula.sh`
+  refuses to write a formula when a checksum is missing, and the formula push rebases onto the
+  latest main and retries.
 - `browser_eval` tidy-ups found by an independent check: a script that never settles (a promise
   that never resolves) now gives up after 60 seconds saying so, instead of two minutes blamed on
   the browser, and no longer blocks the tab's other calls for that long; `throw 'text'` and
