@@ -3,6 +3,7 @@ package api
 import (
 	"bytes"
 	"net/http"
+	"strings"
 	"sync"
 	"time"
 )
@@ -39,6 +40,8 @@ type idemEntry struct {
 	unknown bool
 	// startedExp is when the journal forgets that the request was started.
 	startedExp time.Time
+	// memoryOnly: the route is not journaled (see idemJournaled).
+	memoryOnly bool
 }
 
 // idemStore remembers recent responses of POST requests by key, route and method.
@@ -46,9 +49,32 @@ type idemStore struct {
 	mu      sync.Mutex
 	entries map[string]*idemEntry
 	bytes   int
+	// tombs: requests that left memory without an answer (cancelled, panicked, or answered with
+	// more than the store keeps) but whose "started" mark must survive journal compaction until
+	// it expires, so a replacement daemon still refuses to run them again.
+	tombs map[string]time.Time
+}
+
+// idemJournaled reports whether a route's keys go in the journal. Skipped, because repeating
+// them is harmless and they are frequent or large: /v1/events (the client posts every activity
+// event; a repeat only duplicates a log line) and the browser tab snapshot and extract routes
+// (read-only page reads with big answers). They keep the in-memory behaviour.
+func idemJournaled(path string) bool {
+	if path == "/v1/events" {
+		return false
+	}
+	if strings.Contains(path, "/browser/tabs/") && (strings.HasSuffix(path, "/snapshot") || strings.HasSuffix(path, "/extract")) {
+		return false
+	}
+	return true
 }
 
 func (st *idemStore) sweepLocked(now time.Time) {
+	for k, t := range st.tombs {
+		if now.After(t) {
+			delete(st.tombs, k)
+		}
+	}
 	for k, e := range st.entries {
 		select {
 		case <-e.done:
@@ -107,7 +133,7 @@ func idempotent(h http.Handler) http.Handler { return idempotentIn(h, "") }
 
 // idempotentIn is idempotent with its memory backed by a journal in dir ("" keeps it in memory).
 func idempotentIn(h http.Handler, dir string) http.Handler {
-	st := &idemStore{entries: map[string]*idemEntry{}}
+	st := &idemStore{entries: map[string]*idemEntry{}, tombs: map[string]time.Time{}}
 	jr, seeded := openIdemJournal(dir, time.Now())
 	for id, e := range seeded {
 		st.entries[id] = e
@@ -116,7 +142,13 @@ func idempotentIn(h http.Handler, dir string) http.Handler {
 	snapshot := func() []jrec {
 		st.mu.Lock()
 		defer st.mu.Unlock()
-		return recordsOf(st.entries)
+		recs := recordsOf(st.entries)
+		for id, exp := range st.tombs {
+			if _, live := st.entries[id]; !live {
+				recs = append(recs, jrec{ID: id, State: "started", Exp: exp.Unix()})
+			}
+		}
+		return recs
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		key := r.Header.Get(IdempotencyHeader)
@@ -125,13 +157,18 @@ func idempotentIn(h http.Handler, dir string) http.Handler {
 			return
 		}
 		id := idemID(r.Method, r.URL.Path, key)
+		jr := jr
+		memOnly := !idemJournaled(r.URL.Path)
+		if memOnly {
+			jr = nil
+		}
 		for {
 			st.mu.Lock()
 			now := time.Now()
 			st.sweepLocked(now)
 			e, found := st.entries[id]
 			if !found {
-				e = &idemEntry{done: make(chan struct{}), startedExp: now.Add(idemStartedTTL)}
+				e = &idemEntry{done: make(chan struct{}), startedExp: now.Add(idemStartedTTL), memoryOnly: memOnly}
 				st.entries[id] = e
 				st.mu.Unlock()
 				// Before the handler runs, so a daemon that dies mid-request has left the mark.
@@ -171,6 +208,7 @@ func idempotentIn(h http.Handler, dir string) http.Handler {
 				e.ok, e.status, e.body = true, rec.status, append([]byte(nil), rec.buf.Bytes()...)
 				e.header = w.Header().Clone()
 				e.expires = time.Now().Add(idemTTL)
+				delete(st.tombs, id)
 				st.bytes += len(e.body)
 				if len(e.body) <= idemJournalBody { // a larger one stays "started" in the journal
 					r := recordOf(id, e)
@@ -179,7 +217,10 @@ func idempotentIn(h http.Handler, dir string) http.Handler {
 			} else {
 				delete(st.entries, id)
 				if finished && !completed { // the handler returned a failure or nothing: a retry may run again
+					delete(st.tombs, id)
 					out = &jrec{ID: id, State: "gone", Exp: time.Now().Add(idemStartedTTL).Unix()}
+				} else if !memOnly {
+					st.tombs[id] = e.startedExp // survives compaction as a bare "started" mark
 				}
 				// Otherwise (cancelled, daemon stopping, panic) the journal keeps "started": the
 				// request may have run, and a daemon that replaces this one must not run it again.

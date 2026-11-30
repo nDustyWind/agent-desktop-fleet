@@ -277,3 +277,107 @@ func TestClientRetriedExecAfterDaemonReplacementIsNotRerun(t *testing.T) {
 		t.Fatalf("not a replay_unknown remote error: %#v", err)
 	}
 }
+
+func churn(h http.Handler, path, key string, n int) {
+	for i := 0; i < n; i++ {
+		idemPost(h, path, key)
+	}
+}
+
+func failingHandler(runs *atomic.Int32) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		runs.Add(1)
+		http.Error(w, "boom", http.StatusInternalServerError)
+	})
+}
+
+// Activity events and browser page reads are not journaled, but still replay from memory.
+func TestJournalSkipsEventsAndReadOnlyBrowserRoutes(t *testing.T) {
+	dir := t.TempDir()
+	var runs atomic.Int32
+	h := idempotentIn(countingHandler(&runs, "v"), dir)
+	paths := []string{"/v1/events", "/v1/desktops/a/browser/tabs/t1/snapshot", "/v1/desktops/a/browser/tabs/t1/extract"}
+	for _, p := range paths {
+		idemPost(h, p, "k")
+		if w := idemPost(h, p, "k"); w.Header().Get("Idempotent-Replay") != "true" || runs.Load() == 0 {
+			t.Fatalf("%s: memory replay lost", p)
+		}
+	}
+	idemPost(h, "/v1/desktops/a/exec", "k") // journaled, for contrast
+	b, _ := os.ReadFile(filepath.Join(dir, idemJournalName))
+	if n := strings.Count(string(b), "\n"); n != 2 { // started and done of the exec only
+		t.Fatalf("journal has %d lines, want 2:\n%s", n, b)
+	}
+	// A compaction must not write them either.
+	old := idemJournalMax
+	idemJournalMax = 1
+	defer func() { idemJournalMax = old }()
+	idemPost(h, "/v1/events", "k2")
+	idemPost(h, "/v1/desktops/a/exec", "k3")
+	fresh := idempotentIn(countingHandler(&runs, "v"), dir)
+	before := runs.Load()
+	idemPost(fresh, "/v1/events", "k")
+	if runs.Load() != before+1 {
+		t.Fatal("an events key was found in the journal")
+	}
+}
+
+// A compaction that cannot replace the file is not retried on every append.
+func TestJournalFailedCompactionBacksOff(t *testing.T) {
+	dir := t.TempDir()
+	oldMax, oldRename := idemJournalMax, idemRename
+	idemJournalMax = 4 << 10
+	var renames int
+	idemRename = func(a, b string) error { renames++; return errors.New("injected: file in use") }
+	defer func() { idemJournalMax, idemRename = oldMax, oldRename }()
+	var runs atomic.Int32
+	h := idempotentIn(failingHandler(&runs), dir)
+	renames = 0 // the one at startup
+	churn(h, "/x", "k", 1500)
+	fi, err := os.Stat(filepath.Join(dir, idemJournalName))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renames < 1 || renames > 12 {
+		t.Fatalf("%d rewrite attempts for %d bytes of journal, want a few (doubling back-off)", renames, fi.Size())
+	}
+}
+
+// A request that was cancelled keeps its "started" mark through a compaction.
+func TestJournalCancelledRequestSurvivesCompaction(t *testing.T) {
+	dir := t.TempDir()
+	oldMax := idemJournalMax
+	idemJournalMax = 4 << 10
+	defer func() { idemJournalMax = oldMax }()
+	var runs atomic.Int32
+	began := make(chan struct{})
+	h := idempotentIn(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/exec" {
+			runs.Add(1)
+			http.Error(w, "boom", http.StatusInternalServerError)
+			return
+		}
+		runs.Add(1)
+		close(began)
+		<-r.Context().Done()
+	}), dir)
+	ctx, cancel := context.WithCancel(context.Background())
+	req := httptest.NewRequest(http.MethodPost, "/exec", strings.NewReader("")).WithContext(ctx)
+	req.Header.Set(IdempotencyHeader, "k1")
+	served := make(chan struct{})
+	go func() { h.ServeHTTP(httptest.NewRecorder(), req); close(served) }()
+	<-began
+	cancel()
+	<-served
+	churn(h, "/other", "k", 800) // enough lines to compact several times
+	b, _ := os.ReadFile(filepath.Join(dir, idemJournalName))
+	if len(b) > 64<<10 {
+		t.Fatalf("journal is %d bytes: it was never compacted", len(b))
+	}
+	fresh := idempotentIn(countingHandler(&runs, "again"), dir)
+	before := runs.Load()
+	w := idemPost(fresh, "/exec", "k1")
+	if runs.Load() != before || w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), KindReplayUnknown) {
+		t.Fatalf("after compaction and restart: %d %q (runs %d -> %d)", w.Code, w.Body.String(), before, runs.Load())
+	}
+}

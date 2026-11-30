@@ -25,6 +25,12 @@ skip.
 
 ### Fixed
 
+- The idempotency journal wrote two lines for every activity event and kept rewriting itself when
+  a compaction could not replace the file, and a compaction dropped the "started" mark of a
+  cancelled request, so a replacement daemon could run it again. `/v1/events` and the browser
+  snapshot and extract routes are no longer journaled (they still replay from memory), a failed
+  compaction is retried only after the file has doubled and is logged once, and a request that
+  left memory without an answer keeps a bare "started" mark through compactions until it expires.
 - Release dry runs: the two artifact uploads overwrite an earlier attempt, so re-running all jobs
   of the same dry run no longer fails on the artifact name. `scripts/build-release.sh` uses one
   hash tool and stops if it fails, instead of silently falling back to another.

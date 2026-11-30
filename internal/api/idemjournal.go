@@ -31,6 +31,9 @@ const (
 // file must also have doubled since the last rewrite, so a large live set is not rewritten per request).
 var idemJournalMax int64 = 8 << 20
 
+// idemRename replaces the journal with its rewrite; a variable so tests can make it fail.
+var idemRename = os.Rename
+
 // jrec is one journal line. The key is never written, only a hash of method, path and key.
 type jrec struct {
 	ID     string      `json:"id"`
@@ -53,11 +56,13 @@ func idemID(method, path, key string) string {
 // survives a crashed or killed daemon process (the case it exists for), not a power cut. A nil
 // journal, or one whose file cannot be written, does nothing and the store works in memory.
 type idemJournal struct {
-	mu       sync.Mutex
-	path     string
-	size     int64
-	liveSize int64 // size after the last rewrite
-	failed   bool
+	mu            sync.Mutex
+	path          string
+	size          int64
+	liveSize      int64 // size after the last rewrite
+	retryAt       int64 // after a failed rewrite: the size to reach before trying again
+	rewriteWarned bool
+	failed        bool
 }
 
 func (j *idemJournal) logOnce(err error) {
@@ -167,7 +172,9 @@ func recordOf(id string, e *idemEntry) jrec {
 func recordsOf(entries map[string]*idemEntry) []jrec {
 	out := make([]jrec, 0, len(entries))
 	for id, e := range entries {
-		out = append(out, recordOf(id, e))
+		if !e.memoryOnly {
+			out = append(out, recordOf(id, e))
+		}
 	}
 	return out
 }
@@ -183,7 +190,7 @@ func (j *idemJournal) rewriteLocked(recs []jrec) error {
 		return err
 	}
 	_ = fsprivate.Make(tmp) // before the rename, so the file is never readable by others
-	if err := os.Rename(tmp, j.path); err != nil {
+	if err := idemRename(tmp, j.path); err != nil {
 		_ = os.Remove(tmp)
 		return err
 	}
@@ -228,8 +235,17 @@ func (j *idemJournal) append(r jrec, snapshot func() []jrec) {
 		j.logOnce(err)
 		return
 	}
-	if j.size > idemJournalMax && j.size > 2*j.liveSize && snapshot != nil {
-		_ = j.rewriteLocked(snapshot()) // failure leaves the long file in place
+	if j.size > idemJournalMax && j.size > 2*j.liveSize && j.size > j.retryAt && snapshot != nil {
+		if err := j.rewriteLocked(snapshot()); err != nil {
+			// The long file stays. Try again only after it has doubled, and say so once.
+			j.retryAt = 2 * j.size
+			if !j.rewriteWarned {
+				j.rewriteWarned = true
+				log.Printf("adf: idempotency journal %s could not be compacted (%v); will retry when it has doubled", j.path, err)
+			}
+		} else {
+			j.retryAt = 0
+		}
 	}
 }
 
