@@ -90,7 +90,11 @@ func TestCNAMECacheIsPerModeAndEndpoint(t *testing.T) {
 	wantDenied(t, g, "c", proxy.Request{Target: "cloak.example.test:80"}, "alias of ads.doubleclick.net")
 	// A different endpoint gets its own entry (and its own query), not A's.
 	n := len(clean.queries())
-	_, _ = g.Connect(ctx5s(t), "e", proxy.Request{Target: "cloak.example.test:80"}) // other.test is unreachable: fails open
+	// other.test is unreachable: fails open. The connection must be closed, or the proxy's
+	// Serve waits for it forever when the test cleans up.
+	if c, err := g.Connect(ctx5s(t), "e", proxy.Request{Target: "cloak.example.test:80"}); err == nil && c != nil {
+		c.Close()
+	}
 	if len(clean.queries()) != n {
 		t.Fatal("endpoint e used A's endpoint")
 	}
