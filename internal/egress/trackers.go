@@ -9,6 +9,9 @@ import (
 //go:embed trackers.txt
 var trackersTxt string
 
+//go:embed cloaktargets.txt
+var cloakTargetsTxt string
+
 var (
 	trackerOnce  sync.Once
 	trackerHosts map[string]struct{}
@@ -51,4 +54,36 @@ func IsTracker(host string) bool {
 func TrackerCount() int {
 	trackerOnce.Do(loadTrackers)
 	return len(trackerHosts)
+}
+
+var (
+	cloakOnce  sync.Once
+	cloakHosts map[string]struct{}
+)
+
+// IsCloakTarget reports whether host is, or is a subdomain of, a vendor host that first-party
+// looking names are aliased to (cloaktargets.txt). It is checked only along a name's CNAME
+// chain, never for a name a page asks for directly (IsTracker covers those).
+func IsCloakTarget(host string) bool {
+	cloakOnce.Do(func() {
+		cloakHosts = map[string]struct{}{}
+		for _, line := range strings.Split(cloakTargetsTxt, "\n") {
+			line, _, _ = strings.Cut(line, "#")
+			if line = strings.ToLower(strings.TrimSpace(line)); line != "" {
+				cloakHosts[line] = struct{}{}
+			}
+		}
+	})
+	host = strings.ToLower(strings.TrimSuffix(host, "."))
+	for host != "" {
+		if _, ok := cloakHosts[host]; ok {
+			return true
+		}
+		_, rest, found := strings.Cut(host, ".")
+		if !found {
+			return false
+		}
+		host = rest
+	}
+	return false
 }

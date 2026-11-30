@@ -63,3 +63,35 @@ func TestIdempotencyKeyScopes(t *testing.T) {
 		t.Fatalf("runs = %d, want 4 (first, other route, two keyless)", runs.Load())
 	}
 }
+
+// A server error or an empty response is not replayed: a retry after a transient failure runs again.
+func TestIdempotencyDoesNotKeepFailuresOrEmptyResponses(t *testing.T) {
+	var runs atomic.Int32
+	h := idempotent(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := runs.Add(1)
+		switch r.URL.Path {
+		case "/fail":
+			if n == 1 {
+				http.Error(w, "boom", http.StatusInternalServerError)
+				return
+			}
+			io.WriteString(w, "fine")
+		case "/empty": // writes nothing at all
+		}
+	}))
+	post := func(path string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, path, strings.NewReader(""))
+		req.Header.Set(IdempotencyHeader, "k")
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		return w
+	}
+	post("/fail")
+	if w := post("/fail"); w.Header().Get("Idempotent-Replay") == "true" || w.Body.String() != "fine" {
+		t.Fatalf("a 500 was replayed: %d %q", w.Code, w.Body.String())
+	}
+	post("/empty")
+	if w := post("/empty"); w.Header().Get("Idempotent-Replay") == "true" {
+		t.Fatal("an empty response was kept and replayed")
+	}
+}

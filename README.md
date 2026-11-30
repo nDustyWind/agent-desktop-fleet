@@ -351,8 +351,13 @@ How it works:
   ad-heavy front page went from 1.7 GB to 1.05 GB of a desktop's memory with the same content.
   Limits: the list matches host names. A tracker requested by IP literal is not blocked (there
   is no usable list of tracker addresses). For direct connections adf also follows a name's CNAME
-  chain and refuses a first-party-looking alias of a listed host (CNAME cloaking); that lookup
-  is cached, capped at 1.5 s, and a failed lookup allows the connection. Through an upstream
+  chain and refuses a first-party-looking alias of a listed host or of a vendor known for
+  cloaking, such as Adobe Analytics (`smetrics.example.com` aliased to `2o7.net` or `omtrdc.net`) or
+  Criteo's `dnsdelegation.io` ([`cloaktargets.txt`](internal/egress/cloaktargets.txt); those hosts
+  are only refused when reached through an alias, so Adobe Target and similar keep working when a
+  site asks for them directly). That lookup is cached, capped at 1.5 s, and a failed lookup
+  allows the connection. A resolver that returns only the end of an alias chain, as some
+  non-Windows ones do, cannot reveal an intermediate hop. Through an upstream
   proxy adf does not resolve the name, so only the requested name is checked and cloaking is
   not caught.
 - **Saved rules:** rules are kept in adf's data folder and come back when the daemon restarts.

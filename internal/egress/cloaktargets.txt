@@ -1,0 +1,18 @@
+# Hosts that a first-party-looking name may be an alias (CNAME) of. A connection to such a name
+# is refused when BlockTrackers is on, because the page is then talking to an ad or analytics
+# vendor in disguise (smetrics.example.com -> example.com.2o7.net).
+#
+# These are NOT refused when a page asks for them directly: some of them also serve things a
+# site needs (Adobe Target hides a page until it answers), so only the disguised use is cut.
+# One host per line; subdomains are covered.
+
+# Adobe Analytics and Experience Cloud
+omtrdc.net
+2o7.net
+
+# Criteo's DNS delegation for first-party tracking subdomains
+dnsdelegation.io
+
+# Eulerian and AT Internet analytics
+eulerian.net
+at-o.net

@@ -57,7 +57,7 @@ func (g *Gateway) cloakedTracker(ctx context.Context, host string) string {
 		if c == "" || c == cur {
 			break
 		}
-		if IsTracker(c) {
+		if IsTracker(c) || IsCloakTarget(c) {
 			found = c
 			break
 		}

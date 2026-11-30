@@ -148,6 +148,8 @@ func idempotent(h http.Handler) http.Handler {
 			close(e.done)
 		}()
 		h.ServeHTTP(rec, r)
-		completed = r.Context().Err() == nil
+		// A server error or an empty response is not kept: a retry should try again, not replay
+		// a transient failure for two minutes.
+		completed = r.Context().Err() == nil && rec.status != 0 && rec.status < 500
 	})
 }

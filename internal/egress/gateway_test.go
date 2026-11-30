@@ -482,7 +482,7 @@ func TestBlockTrackersCNAMECloaking(t *testing.T) {
 	fn.names["hop.example.test"] = []string{"203.0.113.5"}
 	fn.names["slow.example.test"] = []string{"203.0.113.5"}
 	fn.cnames = map[string]string{
-		"metrics.example.test": "x.omtrdc.net",
+		"metrics.example.test": "edge.clean.test",
 		"hop.example.test":     "mid.cdn.test",
 		"mid.cdn.test":         "ads.doubleclick.net",
 	}
@@ -491,6 +491,16 @@ func TestBlockTrackersCNAMECloaking(t *testing.T) {
 	}
 	// A chain ending at a listed host is refused, naming both hosts.
 	wantDenied(t, g, "d", proxy.Request{Target: "hop.example.test:80"}, "hop.example.test is an alias of ads.doubleclick.net")
+	// Vendors that hide behind a first-party looking name: Adobe Analytics and Criteo.
+	fn.names["smetrics.shop.test"] = []string{"203.0.113.5"}
+	fn.names["track.shop.test"] = []string{"203.0.113.5"}
+	fn.names["tt.omtrdc.net"] = []string{"203.0.113.5"}
+	fn.cnames["smetrics.shop.test"] = "shop.test.102.122.2o7.net"
+	fn.cnames["track.shop.test"] = "dnsdelegation.io"
+	wantDenied(t, g, "d", proxy.Request{Target: "smetrics.shop.test:80"}, "smetrics.shop.test is an alias of shop.test.102.122.2o7.net")
+	wantDenied(t, g, "d", proxy.Request{Target: "track.shop.test:80"}, "alias of dnsdelegation.io")
+	// Asked for directly, an Adobe host is not refused: only the disguised use is.
+	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "tt.omtrdc.net:80"}))
 	// A clean alias and a plain name pass.
 	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "metrics.example.test:80"}))
 	roundTrip(t, connectOK(t, g, "d", proxy.Request{Target: "site.test:80"}))

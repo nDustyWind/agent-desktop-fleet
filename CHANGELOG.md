@@ -18,7 +18,13 @@ skip.
   (CNAME cloaking) on direct connections; results are cached and a failed or slow lookup allows
   the connection. Not covered, and now documented: tracker IP literals, and any connection
   through an upstream proxy (adf does not resolve the name there). It no longer blocks
-  `analytics.google.com` (the Analytics app itself) or `btloader.com`.
+  `analytics.google.com` (the Analytics app itself) or `btloader.com`. A second built-in list,
+  `cloaktargets.txt`, names vendors that real cloaked names point at (Adobe Analytics' `2o7.net`
+  and `omtrdc.net`, Criteo's `dnsdelegation.io`, Eulerian, AT Internet), refused only when reached
+  through an alias; checked against real DNS, where `smetrics.cnn.com` and `smetrics.target.com`
+  resolve to Adobe hosts and Criteo's customers to `dnsdelegation.io`.
+- Idempotent replays no longer keep a 5xx or an empty response for two minutes, so a retry after
+  a transient server error runs again instead of replaying the failure.
 
 ### Changed
 
