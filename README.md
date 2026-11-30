@@ -575,13 +575,24 @@ behaviour.
 
 1. Add the version's section to [CHANGELOG.md](CHANGELOG.md) and merge it to `main`.
 2. Tag `main` and push the tag: `git tag -a v0.3.0 -m "adf v0.3.0" && git push origin v0.3.0`.
-3. The release workflow tests and builds adf for every platform, publishes the release with that
-   changelog section as its notes, and updates the Homebrew formula. A Windows job then builds
-   the setup program (`scripts/build-installer.ps1`, from `installer/adf.iss`), installs and
-   uninstalls it as a test (`scripts/test-installer.ps1`), and adds it to the release with its
-   checksum. The installers pick the release up at once.
+3. The release workflow tests and builds adf for every platform and creates the release as a
+   draft with that changelog section as its notes. A Windows job then builds the setup program
+   (`scripts/build-installer.ps1`, from `installer/adf.iss`), installs and uninstalls it as a
+   test (`scripts/test-installer.ps1`), and adds it to the draft with its checksum. Only then is
+   the release published and the Homebrew formula updated, so the installers never see a release
+   without the setup program.
 
-A tag such as `v0.3.0-rc.1` publishes a prerelease, which the installers skip. When the desktop
+A tag such as `v0.3.0-rc.1` publishes a prerelease, which the installers skip.
+
+To try the whole pipeline without publishing anything, open Actions > Release > Run workflow and
+leave `dry_run` ticked (its default). The workflow builds and tests everything, including the
+Windows installer, and keeps the archives, `checksums.txt` and the installer as workflow
+artifacts (7 days); it creates no release and leaves the formula alone. Unticking `dry_run` on a
+tag ref repeats the real release for that tag. `scripts/test-release-flow.ps1` runs the same
+workflow steps locally against a fake `gh` and a throwaway local origin (Windows, Git Bash and
+Inno Setup 6; it installs and uninstalls the setup program a few times).
+
+When the desktop
 image changes, bump `image.Version` in `internal/image/image.go` and push a tag `image-vN` to
 the same commit, which publishes the image that `adf init` downloads.
 
